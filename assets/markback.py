@@ -150,7 +150,9 @@ def cmd_reply(doc, ann_id, text, resolve):
     doc, slug, sidecar, _ = paths(doc)
     anns, edits = load_sidecar(sidecar)
     a = find_ann(anns, ann_id)
-    a.setdefault("thread", []).append({"author": "agent", "time": now_stamp(), "text": text})
+    # newInRound flags this reply as fresh for the reviewer's page (0009). Cleared
+    # at the next apply-reviewer-edits, so the page lights only the latest round.
+    a.setdefault("thread", []).append({"author": "agent", "time": now_stamp(), "text": text, "newInRound": True})
     if resolve:
         a["resolved"] = True
     write_sidecar(sidecar, slug, anns, edits)
@@ -162,6 +164,12 @@ def cmd_apply_reviewer_edits(doc):
     anns, edits = load_sidecar(sidecar)
     if baseline.exists():
         die("baseline snapshot already exists (" + baseline.name + ") — round in progress; run new-round first")
+    # Turn the page on last round's freshness: strip newInRound so the reviewer's
+    # page (0009) marks only replies made from here on as NEW. Same round boundary
+    # the body baseline snapshot uses, so revisions and thread-NEW turn over together.
+    cleared = sum(bool(m.pop("newInRound", None)) for a in anns for m in a.get("thread", []))
+    if cleared:
+        write_sidecar(sidecar, slug, anns, edits)
     landed = False
     if edits and edits.get("current"):
         src, a_start, a_end = article_of(doc)

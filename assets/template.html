@@ -49,6 +49,11 @@
                padding-left: 8px; margin-bottom: 8px; font-style: italic;
                display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .badge { font-size: 0.7rem; padding: 1px 7px; border-radius: 9px; background: #e7f0e7; color: #3c7a3c; }
+  /* Reviewer-side freshness (0009): cards with an agent reply from the latest
+     round get a purple stripe + badge, so a refresh shows what Claude just added. */
+  .card.new { border-left: 3px solid var(--agent); }
+  .newbadge { font-size: 0.7rem; padding: 1px 8px; border-radius: 9px; background: #ece7ff;
+              color: var(--agent); font-weight: 600; white-space: nowrap; }
 
   /* Sidebar: cards absolutely positioned to align with their anchor highlight
      (Word/Google-Docs review style); collision resolved by pushing down. */
@@ -252,6 +257,10 @@ function threadHTML(a, withReplyBox) {
   return `<div class="quoteline">“${escapeHTML(a.anchor.exact)}”</div>${msgs}${reply}`;
 }
 function escapeHTML(s) { return s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+// Fresh to the reviewer (0009): the thread's last message is an agent reply the
+// markback CLI stamped this round. Drops the moment the reviewer replies (last
+// message becomes theirs) or the next round starts (apply-reviewer-edits clears it).
+function isNew(a) { const t = a.thread, last = t[t.length - 1]; return !!last && last.author === "agent" && last.newInRound === true; }
 
 function renderSidebar(list) {
   const sb = document.getElementById("sidebar");
@@ -259,9 +268,11 @@ function renderSidebar(list) {
   for (const a of list) {
     const card = document.createElement("div");
     const folded = collapsedIds.has(a.id);
-    card.className = "card" + (a.id === activeId ? " active" : "") + (folded ? " collapsed" : "");
+    const fresh = isNew(a);
+    card.className = "card" + (a.id === activeId ? " active" : "") + (folded ? " collapsed" : "") + (fresh ? " new" : "");
     card.dataset.id = a.id;
     card.innerHTML = `<div class="head"><span class="when">${a.created}</span>` +
+      (fresh ? `<span class="newbadge">● Claude 新回复</span>` : "") +
       (a.resolved ? `<span class="badge">已解决</span>` : "") +
       `<span class="count">${a.thread.length} 条</span>` +
       `<button class="fold" data-fold="${a.id}" title="${folded ? "展开" : "折叠"}">${folded ? "▸" : "▾"}</button>` +
