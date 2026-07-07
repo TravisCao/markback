@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="doc-slug" content="{{SLUG}}">
+<meta name="save-port" content="{{PORT}}">
 <title>{{TITLE}}</title>
 <!--
   review-doc template. Generated docs are annotatable review media, not the real
@@ -91,6 +92,9 @@
   #toolbar button { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
                     cursor: pointer; font-size: 0.85rem; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
   #toolbar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #saveStatus { align-self: center; font-size: 0.78rem; color: var(--muted); }
+  #saveStatus.ok { color: #4a7d4a; }
+  #saveStatus.down { color: var(--accent); }
   #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink);
            color: #fff; padding: 8px 18px; border-radius: 8px; font-size: 0.85rem; display: none; z-index: 60; }
 
@@ -106,6 +110,7 @@
   <button id="editBtn">✏️ 编辑正文</button>
   <button id="revBtn" style="display:none">显示修订</button>
   <button id="exportBtn">⬇ 保存 (annotations.js)</button>
+  <span id="saveStatus"></span>
 </div>
 
 <div class="wrap">
@@ -136,6 +141,8 @@
 "use strict";
 /* ================= state ================= */
 const SLUG = document.querySelector('meta[name="doc-slug"]').content;
+/* Auto-save endpoint port; "{{PORT}}" left unreplaced or empty disables auto-save. */
+const SAVE_PORT = (m => m && /^\d+$/.test(m.content) ? m.content : null)(document.querySelector('meta[name="save-port"]'));
 let anns = (window.__ANNOTATIONS__ || []).map(a => ({ ...a, thread: [...a.thread] }));
 const docEl = document.getElementById("doc");
 let editMode = false, showChanges = false, baselineHTML = null;
@@ -356,11 +363,11 @@ document.addEventListener("click", e => {
     const ta = document.querySelector(`textarea[data-reply="${id}"]`);
     if (ta && ta.value.trim()) {
       anns.find(a => a.id === id).thread.push({ author: "reviewer", time: now(), text: ta.value.trim() });
-      render(); setActive(id); toast("已回复（内存中，点⬇保存落盘）");
+      render(); setActive(id); scheduleAutoSave(); toast(SAVE_PORT ? "已回复" : "已回复（内存中，点⬇保存落盘）");
     }
   }
   const drop = e.target.closest("[data-drop]");
-  if (drop) { anns = anns.filter(a => a.id !== drop.dataset.drop); render(); toast("孤儿标注已删除"); }
+  if (drop) { anns = anns.filter(a => a.id !== drop.dataset.drop); render(); scheduleAutoSave(); toast("孤儿标注已删除"); }
 });
 
 /* ---- new annotation: select text -> ＋标注 -> composer ---- */
@@ -407,7 +414,7 @@ document.getElementById("composerSave").onclick = () => {
   anns.push({ id: "a" + Date.now(), anchor: pendingAnchor, created: now(), resolved: false,
               thread: [{ author: "reviewer", time: now(), text: txt }] });
   composer.style.display = "none";
-  render(); toast("标注已加入（内存中，点⬇保存落盘）");
+  render(); scheduleAutoSave(); toast(SAVE_PORT ? "标注已加入" : "标注已加入（内存中，点⬇保存落盘）");
 };
 
 /* ---- edit mode: snapshot + diff review (per-round track changes) ---- */
@@ -429,6 +436,7 @@ function setEditMode(on) {
     document.body.classList.remove("editing");
     originalHTML = docEl.innerHTML;
     render();                                           // re-anchor; edited-away quotes go orphan
+    scheduleAutoSave();
   }
 }
 editBtn.onclick = () => setEditMode(!editMode);
@@ -526,15 +534,46 @@ function buildDiffHTML(baseHTML, curHTML) {
   return out.join("\n");
 }
 
-/* ---- export: download <slug>.annotations.js ---- */
-document.getElementById("exportBtn").onclick = () => {
-  if (editMode) { toast("请先点『完成编辑』再保存"); return; }
+/* ---- sidecar body (shared by auto-save and manual download) ---- */
+function sidecarBody() {
   const edits = baselineHTML !== null ? { baseline: baselineHTML, current: originalHTML } : null;
-  const body = "// review-doc sidecar for " + SLUG + " (loaded via <script src>, works on file://)\n"
+  return "// review-doc sidecar for " + SLUG + " (loaded via <script src>, works on file://)\n"
     + "window.__ANNOTATIONS__ = " + JSON.stringify(anns, null, 2) + ";\n"
     + "window.__DOC_EDITS__ = " + JSON.stringify(edits) + ";\n";
+}
+
+/* ---- auto-save: debounced POST to local write endpoint (0007/0012) ----
+   Endpoint is a stateless ~30-line script that writes the body next to the doc.
+   Not running / blocked -> fall back to the manual ⬇ button, nothing lost. */
+let saveTimer = null, autoSaveDown = false;
+const statusEl = document.getElementById("saveStatus");
+function scheduleAutoSave() {
+  if (!SAVE_PORT) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(doAutoSave, 800);
+}
+async function doAutoSave() {
+  if (editMode) return;                       // saved when leaving edit mode instead
+  try {
+    const r = await fetch("http://127.0.0.1:" + SAVE_PORT + "/" + SLUG, {
+      method: "POST", headers: { "content-type": "text/javascript" }, body: sidecarBody()
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    autoSaveDown = false;
+    statusEl.textContent = "已自动保存 " + now().slice(-5);
+    statusEl.className = "ok";
+  } catch (e) {
+    statusEl.textContent = "自动保存不可用——记得点 ⬇";
+    statusEl.className = "down";
+    if (!autoSaveDown) { autoSaveDown = true; toast("自动保存不可用（本地保存服务没在跑），请用 ⬇ 手动保存"); }
+  }
+}
+
+/* ---- export: download <slug>.annotations.js (manual fallback) ---- */
+document.getElementById("exportBtn").onclick = () => {
+  if (editMode) { toast("请先点『完成编辑』再保存"); return; }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([body], { type: "text/javascript" }));
+  a.href = URL.createObjectURL(new Blob([sidecarBody()], { type: "text/javascript" }));
   a.download = SLUG + ".annotations.js";
   a.click(); URL.revokeObjectURL(a.href);
   toast("已下载 " + SLUG + ".annotations.js — 回终端说一声『我标注了』");
