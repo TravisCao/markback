@@ -560,7 +560,7 @@ async function doAutoSave() {
     });
     if (!r.ok) throw new Error("HTTP " + r.status);
     autoSaveDown = false;
-    statusEl.textContent = "已自动保存 " + now().slice(-5);
+    statusEl.textContent = "已自动保存 " + now().slice(11);
     statusEl.className = "ok";
   } catch (e) {
     statusEl.textContent = "自动保存不可用——记得点 ⬇";
@@ -582,7 +582,7 @@ document.getElementById("exportBtn").onclick = () => {
 /* ---- misc ---- */
 function now() {
   const d = new Date(), p = n => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 let toastTimer;
 function toast(msg) {
