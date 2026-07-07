@@ -49,11 +49,28 @@
                display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .badge { font-size: 0.7rem; padding: 1px 7px; border-radius: 9px; background: #e7f0e7; color: #3c7a3c; }
 
-  #sidebar { width: 300px; flex-shrink: 0; }
-  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px;
-          background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.04); cursor: pointer; }
+  /* Sidebar: cards absolutely positioned to align with their anchor highlight
+     (Word/Google-Docs review style); collision resolved by pushing down. */
+  #sidebar { width: 300px; flex-shrink: 0; position: relative; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+          background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.04); cursor: pointer;
+          position: absolute; left: 0; right: 0; transition: top .18s ease; }
   .card.active { border-color: var(--hl-active); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
-  .card .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .card.hovered { border-color: var(--hl-active); }
+  mark.ann.hovered { background: var(--hl-active); }
+  .card .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 6px; }
+  .card .fold { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 0.8rem;
+                padding: 0 2px; margin-left: auto; }
+  .card.collapsed .msg, .card.collapsed textarea, .card.collapsed .btnrow { display: none; }
+  .card.collapsed .quoteline { -webkit-line-clamp: 1; margin-bottom: 0; }
+  .card .count { font-size: 0.72rem; color: var(--muted); display: none; }
+  .card.collapsed .count { display: inline; }
+  /* Narrow window: sidebar drops below the article so cards never cover the text. */
+  @media (max-width: 900px) {
+    .wrap { flex-direction: column; align-items: stretch; }
+    #sidebar { width: auto; position: static; }
+    .card { position: static; margin-bottom: 14px; }
+  }
 
   #selbtn { position: absolute; z-index: 40; display: none; background: var(--ink); color: #fff;
             border: 0; border-radius: 16px; padding: 4px 14px; font-size: 0.85rem; cursor: pointer; }
@@ -123,6 +140,7 @@ let anns = (window.__ANNOTATIONS__ || []).map(a => ({ ...a, thread: [...a.thread
 const docEl = document.getElementById("doc");
 let editMode = false, showChanges = false, baselineHTML = null;
 let activeId = null;
+const collapsedIds = new Set();   // card ids folded to a one-line summary
 
 // If a previous session exported body edits, the sidecar carries them: apply the
 // edited body (already math-rendered) instead of the static one.
@@ -233,13 +251,53 @@ function renderSidebar(list) {
   sb.innerHTML = "";
   for (const a of list) {
     const card = document.createElement("div");
-    card.className = "card" + (a.id === activeId ? " active" : "");
+    const folded = collapsedIds.has(a.id);
+    card.className = "card" + (a.id === activeId ? " active" : "") + (folded ? " collapsed" : "");
     card.dataset.id = a.id;
     card.innerHTML = `<div class="head"><span class="when">${a.created}</span>` +
-      (a.resolved ? `<span class="badge">已解决</span>` : "") + `</div>` + threadHTML(a, true);
+      (a.resolved ? `<span class="badge">已解决</span>` : "") +
+      `<span class="count">${a.thread.length} 条</span>` +
+      `<button class="fold" data-fold="${a.id}" title="${folded ? "展开" : "折叠"}">${folded ? "▸" : "▾"}</button>` +
+      `</div>` + threadHTML(a, true);
     sb.appendChild(card);
   }
+  layoutSidebar();
 }
+
+/* Align each card with its anchor highlight; push down on collision. The active
+   card wins exact alignment; cards above it may shift up, then everything is
+   clamped so nothing goes past the sidebar top. No-op when the sidebar is in
+   stacked (narrow-window) mode. */
+function layoutSidebar() {
+  const sb = document.getElementById("sidebar");
+  const cards = [...sb.children];
+  if (getComputedStyle(sb).position !== "relative") { sb.style.height = ""; return; }
+  if (!cards.length) { sb.style.height = ""; return; }
+  const GAP = 12;
+  const sbTop = sb.getBoundingClientRect().top + scrollY;
+  const desired = cards.map(c => {
+    const m = document.querySelector(`mark.ann[data-id="${c.dataset.id}"]`);
+    return m ? m.getBoundingClientRect().top + scrollY - sbTop : 0;
+  });
+  const tops = new Array(cards.length).fill(0);
+  let start = cards.findIndex(c => c.dataset.id === activeId);
+  if (start < 0) start = 0;
+  tops[start] = Math.max(0, desired[start]);
+  for (let i = start + 1; i < cards.length; i++)
+    tops[i] = Math.max(desired[i], tops[i - 1] + cards[i - 1].offsetHeight + GAP);
+  for (let i = start - 1; i >= 0; i--)
+    tops[i] = Math.min(desired[i], tops[i + 1] - cards[i].offsetHeight - GAP);
+  if (tops[0] < 0) {                        // jammed at the top: push the whole prefix down
+    tops[0] = 0;
+    for (let i = 1; i < cards.length; i++)
+      tops[i] = Math.max(tops[i], tops[i - 1] + cards[i - 1].offsetHeight + GAP);
+  }
+  let bottom = 0;
+  cards.forEach((c, i) => { c.style.top = tops[i] + "px"; bottom = Math.max(bottom, tops[i] + c.offsetHeight); });
+  sb.style.height = bottom + "px";          // keep page height covering the cards
+}
+window.addEventListener("resize", layoutSidebar);
+window.addEventListener("load", layoutSidebar);   // images/KaTeX fonts shift anchor offsets
 
 function renderOrphans(list) {
   const box = document.getElementById("orphans");
@@ -253,11 +311,32 @@ function renderOrphans(list) {
 /* ================= interactions ================= */
 function setActive(id) {
   activeId = id;
+  if (id && collapsedIds.has(id)) { collapsedIds.delete(id); render(); return; }   // activating unfolds
   document.querySelectorAll("mark.ann").forEach(m => m.classList.toggle("active", m.dataset.id === id));
   document.querySelectorAll(".card").forEach(c => c.classList.toggle("active", c.dataset.id === id));
+  layoutSidebar();                          // active card wins exact anchor alignment
 }
 
+/* hover linkage: highlight ↔ card, both directions */
+let hoverId = null;
+document.addEventListener("mouseover", e => {
+  const m = e.target.closest("mark.ann"), c = e.target.closest(".card");
+  const id = m ? m.dataset.id : c ? c.dataset.id : null;
+  if (id === hoverId) return;
+  hoverId = id;
+  document.querySelectorAll("mark.ann").forEach(x => x.classList.toggle("hovered", x.dataset.id === id));
+  document.querySelectorAll(".card").forEach(x => x.classList.toggle("hovered", x.dataset.id === id));
+});
+
 document.addEventListener("click", e => {
+  const fb = e.target.closest("[data-fold]");
+  if (fb) {
+    const id = fb.dataset.fold;
+    collapsedIds.has(id) ? collapsedIds.delete(id) : collapsedIds.add(id);
+    if (activeId === id && collapsedIds.has(id)) activeId = null;   // folding deactivates
+    render();
+    return;
+  }
   const mark = e.target.closest("mark.ann");
   if (mark) {
     setActive(mark.dataset.id);
