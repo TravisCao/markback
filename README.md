@@ -31,7 +31,7 @@ Or clone anywhere and symlink into your agent's skills directory (`~/.claude/ski
 - **Sidecar loaded via `<script src>`, not fetch.** `fetch` of local files is blocked under `file://`; `<script src>` is not.
 - **Download button, not the File System Access API.** That API throws under `file://` (opaque origin) and doesn't exist in Safari.
 - **Snapshot-diff revisions, not keystroke tracking.** IME, paste, and undo edge cases are endless; a before/after diff is enough.
-- **Anchoring by text quotes** (exact match + prefix/suffix). If the annotated sentence changes, the annotation moves to a visible orphan zone rather than silently mis-anchoring.
+- **Tiered anchoring by text quotes.** The page tries a literal match, a whitespace-normalized match, then the quote’s prefix/suffix context. A changed sentence stays beside its original location with an “原文已修改” badge; the annotation moves to the orphan zone only when both surrounding contexts disappear.
 
 See the *Design intent* section of [SKILL.md](SKILL.md) for the full rationale.
 

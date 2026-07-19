@@ -39,6 +39,9 @@
   mark.ann { background: var(--hl); border-bottom: 2px solid var(--hl-active); cursor: pointer; padding: 1px 0; }
   mark.ann.active { background: var(--hl-active); }
   mark.ann.resolved { background: #e7f0e7; border-bottom-color: #9fc79f; }
+  mark.ann.modified { border-bottom-style: dashed; }
+  mark.ann.modified:not(.resolved) { background: #fff3cf; }
+  mark.ann.anchor-pin { display: inline-block; width: 0; padding: 0; border-left: 2px dashed var(--accent); }
 
   .msg { margin: 6px 0; font-size: 0.88rem; line-height: 1.55; }
   .msg .who { font-weight: 600; font-size: 0.78rem; margin-right: 6px; }
@@ -49,6 +52,7 @@
                padding-left: 8px; margin-bottom: 8px; font-style: italic;
                display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .badge { font-size: 0.7rem; padding: 1px 7px; border-radius: 9px; background: #e7f0e7; color: #3c7a3c; }
+  .modifiedbadge { font-size: 0.7rem; padding: 1px 7px; border-radius: 9px; background: #fff3cf; color: #8a5a16; }
   /* Reviewer-side freshness (0009): cards with an agent reply from the latest
      round get a purple stripe + badge, so a refresh shows what Claude just added. */
   .card.new { border-left: 3px solid var(--agent); }
@@ -189,24 +193,98 @@ function charOffset(root, node, offset) {
   return -1;
 }
 
-// find best match of anchor in text; returns start index or -1
-function locate(text, anchor) {
+function allHits(text, needle) {
+  if (!needle) return [];
   const hits = [];
-  let i = text.indexOf(anchor.exact);
-  while (i !== -1) { hits.push(i); i = text.indexOf(anchor.exact, i + 1); }
-  if (!hits.length) return -1;
-  if (hits.length === 1) return hits[0];
+  let i = text.indexOf(needle);
+  while (i !== -1) { hits.push(i); i = text.indexOf(needle, i + 1); }
+  return hits;
+}
+
+function bestHit(text, hits, length, anchor) {
   let best = hits[0], bestScore = -1;
   for (const h of hits) {
     const pre = text.slice(Math.max(0, h - anchor.prefix.length), h);
-    const suf = text.slice(h + anchor.exact.length, h + anchor.exact.length + anchor.suffix.length);
+    const suf = text.slice(h + length, h + length + anchor.suffix.length);
     const score = (pre === anchor.prefix ? 1 : 0) + (suf === anchor.suffix ? 1 : 0);
     if (score > bestScore) { bestScore = score; best = h; }
   }
   return best;
 }
 
-function wrapCharRange(root, start, end, id, resolved) {
+function normalizedWithOffsets(text) {
+  let value = "";
+  const starts = [], ends = [];
+  for (let i = 0; i < text.length;) {
+    if (/\s/.test(text[i])) {
+      const start = i;
+      while (i < text.length && /\s/.test(text[i])) i++;
+      value += " "; starts.push(start); ends.push(i);
+    } else {
+      value += text[i]; starts.push(i); ends.push(i + 1); i++;
+    }
+  }
+  return { value, starts, ends };
+}
+
+function contextLocation(text, anchor) {
+  const prefixEnds = allHits(text, anchor.prefix).map(i => i + anchor.prefix.length);
+  const suffixStarts = allHits(text, anchor.suffix);
+  if (!prefixEnds.length && !suffixStarts.length) return null;
+
+  if (prefixEnds.length && suffixStarts.length) {
+    let best = null, bestDistance = Infinity;
+    for (const start of prefixEnds) for (const end of suffixStarts) {
+      if (end < start) continue;
+      const distance = Math.abs((end - start) - anchor.exact.length);
+      if (distance < bestDistance) { best = { start, end, modified: true }; bestDistance = distance; }
+    }
+    if (best) return best;
+  }
+  const point = prefixEnds.length ? prefixEnds[0] : suffixStarts[0];
+  return { start: point, end: point, modified: true };
+}
+
+// Tiered TextQuoteSelector lookup: literal, whitespace-normalized, then context.
+function locate(text, anchor) {
+  const exactHits = allHits(text, anchor.exact);
+  if (exactHits.length) {
+    const start = bestHit(text, exactHits, anchor.exact.length, anchor);
+    return { start, end: start + anchor.exact.length, modified: false };
+  }
+
+  const normalizedText = normalizedWithOffsets(text);
+  const normalizedExact = normalizedWithOffsets(anchor.exact).value;
+  const normalizedHits = allHits(normalizedText.value, normalizedExact);
+  if (normalizedHits.length) {
+    const normalizedStart = bestHit(normalizedText.value, normalizedHits, normalizedExact.length, {
+      prefix: normalizedWithOffsets(anchor.prefix).value,
+      suffix: normalizedWithOffsets(anchor.suffix).value,
+    });
+    return {
+      start: normalizedText.starts[normalizedStart],
+      end: normalizedText.ends[normalizedStart + normalizedExact.length - 1],
+      modified: false,
+    };
+  }
+
+  return contextLocation(text, anchor);
+}
+
+function wrapCharRange(root, start, end, id, resolved, modified) {
+  if (start === end) {
+    let pos = 0;
+    for (const t of textNodesOf(root)) {
+      if (start > pos + t.data.length) { pos += t.data.length; continue; }
+      const range = document.createRange();
+      range.setStart(t, Math.max(0, start - pos)); range.collapse(true);
+      const mark = document.createElement("mark");
+      mark.className = "ann anchor-pin" + (resolved ? " resolved" : "") + (modified ? " modified" : "");
+      mark.dataset.id = id; mark.textContent = "\u2060";
+      range.insertNode(mark);
+      return;
+    }
+  }
   let pos = 0;
   for (const t of textNodesOf(root)) {
     const len = t.data.length, nStart = pos, nEnd = pos + len;
@@ -216,7 +294,7 @@ function wrapCharRange(root, start, end, id, resolved) {
     const range = document.createRange();
     range.setStart(t, from); range.setEnd(t, to);
     const mark = document.createElement("mark");
-    mark.className = "ann" + (resolved ? " resolved" : "");
+    mark.className = "ann" + (resolved ? " resolved" : "") + (modified ? " modified" : "");
     mark.dataset.id = id;
     range.surroundContents(mark);
   }
@@ -234,16 +312,16 @@ function render() {
   const text = fullText(docEl);
   const placed = [], orphans = [];
   for (const a of anns) {
-    const s = locate(text, a.anchor);
-    if (s === -1) orphans.push(a);
-    else placed.push({ ann: a, start: s, end: s + a.anchor.exact.length });
+    const location = locate(text, a.anchor);
+    if (!location) orphans.push(a);
+    else placed.push({ ann: a, ...location });
   }
   placed.sort((x, y) => y.start - x.start);             // wrap back-to-front so offsets stay valid
-  for (const p of placed) wrapCharRange(docEl, p.start, p.end, p.ann.id, p.ann.resolved);
+  for (const p of placed) wrapCharRange(docEl, p.start, p.end, p.ann.id, p.ann.resolved, p.modified);
 
   renderOrphans(orphans);
   placed.sort((x, y) => x.start - y.start);
-  renderSidebar(placed.map(p => p.ann));
+  renderSidebar(placed);
   updateEditButtons();
 }
 
@@ -265,7 +343,8 @@ function isNew(a) { const t = a.thread, last = t[t.length - 1]; return !!last &&
 function renderSidebar(list) {
   const sb = document.getElementById("sidebar");
   sb.innerHTML = "";
-  for (const a of list) {
+  for (const placement of list) {
+    const a = placement.ann;
     const card = document.createElement("div");
     const folded = collapsedIds.has(a.id);
     const fresh = isNew(a);
@@ -274,6 +353,7 @@ function renderSidebar(list) {
     card.innerHTML = `<div class="head"><span class="when">${a.created}</span>` +
       (fresh ? `<span class="newbadge">● Claude 新回复</span>` : "") +
       (a.resolved ? `<span class="badge">已解决</span>` : "") +
+      (placement.modified ? `<span class="modifiedbadge">原文已修改</span>` : "") +
       `<span class="count">${a.thread.length} 条</span>` +
       `<button class="fold" data-fold="${a.id}" title="${folded ? "展开" : "折叠"}">${folded ? "▸" : "▾"}</button>` +
       `</div>` + threadHTML(a, true);

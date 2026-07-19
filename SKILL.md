@@ -40,7 +40,7 @@ All sidecar reads and writes go through the CLI — `python3 <skill-dir>/assets/
 3. **Open the round**: `markback.py apply-reviewer-edits <doc.html>` — lands the reviewer's browser edits into the html and snapshots the round baseline. Run it once, before touching the body.
 4. **Handle every annotation flagged NEW**:
    - discussion → `markback.py reply <doc.html> <id> "text" [--resolve]` (`--resolve` is a purely visual checkmark)
-   - change request → edit `<slug>.html` body directly, then `reply` describing the change. Keep the exact wording of other annotations' quoted sentences where you can; a quote you do rewrite sends its annotation to the page's orphan zone, which is the designed fallback — leave anchor data alone.
+   - change request → edit `<slug>.html` body directly, then `reply` describing the change. Leave anchor data alone: a rewritten quote re-anchors from its surrounding context and shows an “原文已修改” badge; it enters the orphan zone only when neither surrounding context survives.
 
    Done when digest shows zero annotations awaiting agent reply.
 5. **Close the round**: `markback.py new-round <doc.html>` — after this, the reviewer's "show revisions" displays exactly this round's agent changes (track-changes-style delivery; history lives in git, there is no accept/reject).
@@ -50,7 +50,7 @@ All sidecar reads and writes go through the CLI — `python3 <skill-dir>/assets/
 
 - Sidecar loading via `<script src>` is deliberate: under file://, `fetch` of local files is blocked by same-origin policy while `<script src>` is allowed. Keep it a `.js` sidecar.
 - Body (`<slug>.html`) and annotations (`<slug>.annotations.js`) have separated responsibilities: body edits happen in the html, thread writes happen via the CLI; each leaves the other file's structure alone.
-- Anchoring is TextQuoteSelector (exact + prefix/suffix full-text search), re-resolved by the page on every load.
+- Anchoring is TextQuoteSelector: literal exact match, whitespace-normalized exact match, then prefix/suffix context fallback. The page re-resolves anchors on every load and orphans an annotation only when neither surrounding context survives.
 - Commit both the document and the sidecar to git — the only archive of body-change history.
 - `assets/markback.py` — the sidecar CLI (stdlib-only; `--help` lists commands). `assets/save-server.py` — the auto-save endpoint: a stateless write-only HTTP handler on 127.0.0.1 (CORS `*`, so the file:// page's null origin can POST); when it dies the page degrades to the manual ⬇ button and nothing is lost. `assets/katex/` — vendored KaTeX 0.17.0 (npm dist); to upgrade, re-fetch the whole set from npm and overwrite.
 
