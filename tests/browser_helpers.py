@@ -28,7 +28,18 @@ def page(browser: Browser) -> Iterator[Page]:
     page.close()
 
 
-def write_review_page(tmp_path: Path, body: str, annotations: list[dict]) -> Path:
+DEFAULT_BODY = (
+    "<h1>Review title</h1>"
+    "<p>The selected passage must remain visible while the reviewer writes.</p>"
+)
+
+
+def write_review_page(
+    tmp_path: Path,
+    body: str = DEFAULT_BODY,
+    annotations: list[dict] | None = None,
+    edits: dict | None = None,
+) -> Path:
     slug = "review"
     html = (
         TEMPLATE.read_text(encoding="utf-8")
@@ -42,11 +53,38 @@ def write_review_page(tmp_path: Path, body: str, annotations: list[dict]) -> Pat
     sidecar = tmp_path / f"{slug}.annotations.js"
     sidecar.write_text(
         "window.__ANNOTATIONS__ = "
-        + json.dumps(annotations)
-        + ";\nwindow.__DOC_EDITS__ = null;\n",
+        + json.dumps(annotations or [])
+        + ";\nwindow.__DOC_EDITS__ = "
+        + json.dumps(edits)
+        + ";\n",
         encoding="utf-8",
     )
     return doc
+
+
+def select_text(page: Page, text: str) -> None:
+    page.evaluate(
+        """selectedText => {
+          const root = document.getElementById("doc");
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = walker.nextNode())) {
+            const start = node.data.indexOf(selectedText);
+            if (start === -1) continue;
+            const range = document.createRange();
+            range.setStart(node, start);
+            range.setEnd(node, start + selectedText.length);
+            const selection = getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            node.parentElement.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+            return;
+          }
+          throw new Error("selection text not found");
+        }""",
+        text,
+    )
+    page.locator("#selbtn").wait_for(state="visible")
 
 
 def annotation(original_text: str, quote: str) -> dict:

@@ -31,7 +31,7 @@ The agent reads every new annotation and direct edit, responds in the threads, r
 ## The review loop
 
 1. **Agent prepares the document.** markback copies its annotatable HTML template and inserts the document body.
-2. **You review in the browser.** Select text to annotate, discuss passages in threads, or toggle direct editing.
+2. **You review in the browser.** Select text to annotate in a sidebar composer that leaves the passage visible and temporarily underlined, discuss passages in threads, or toggle direct editing.
 3. **Feedback stays beside the document.** Annotations save automatically to a `.annotations.js` sidecar. If the local save endpoint is unavailable, the download button provides a manual fallback.
 4. **Agent processes the round.** The agent reads a compact annotation digest, applies your direct edits, replies to every new comment, and revises the body.
 5. **You inspect the revision.** Refresh the page to see the agent’s changes highlighted for the current round. Repeat until the document is ready.
