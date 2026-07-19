@@ -237,7 +237,7 @@ function contextLocation(text, anchor) {
     for (const start of prefixEnds) for (const end of suffixStarts) {
       if (end < start) continue;
       const distance = Math.abs((end - start) - anchor.exact.length);
-      if (distance < bestDistance) { best = { start, end, modified: true }; bestDistance = distance; }
+      if (distance < bestDistance) { best = { start, end: start, modified: true }; bestDistance = distance; }
     }
     if (best) return best;
   }

@@ -28,7 +28,11 @@ def test_annotation_stays_beside_edited_text(
 
     assert page.locator('.card[data-id="a1"]').count() == 1
     assert page.locator('#orphans [data-drop="a1"]').count() == 0
-    assert page.locator('mark.ann[data-id="a1"]').text_content() == expected_mark
+    mark = page.locator('mark.ann[data-id="a1"]')
+    if modified:
+        assert mark.evaluate("element => element.classList.contains('anchor-pin')")
+    else:
+        assert mark.text_content() == expected_mark
     assert page.locator('.card[data-id="a1"] .modifiedbadge').count() == int(modified)
 
 
