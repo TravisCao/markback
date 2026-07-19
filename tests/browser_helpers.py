@@ -28,23 +28,32 @@ def page(browser: Browser) -> Iterator[Page]:
     page.close()
 
 
-def write_review_page(tmp_path: Path, edits: dict | None = None) -> Path:
+DEFAULT_BODY = (
+    "<h1>Review title</h1>"
+    "<p>The selected passage must remain visible while the reviewer writes.</p>"
+)
+
+
+def write_review_page(
+    tmp_path: Path,
+    body: str = DEFAULT_BODY,
+    annotations: list[dict] | None = None,
+    edits: dict | None = None,
+) -> Path:
     slug = "review"
     html = (
         TEMPLATE.read_text(encoding="utf-8")
         .replace("{{SLUG}}", slug)
         .replace("{{TITLE}}", "Browser test")
         .replace("{{PORT}}", "")
-        .replace(
-            "{{BODY}}",
-            "<h1>Review title</h1><p>The selected passage must remain visible while the reviewer writes.</p>",
-        )
+        .replace("{{BODY}}", body)
     )
     doc = tmp_path / f"{slug}.html"
     doc.write_text(html, encoding="utf-8")
-    (tmp_path / f"{slug}.annotations.js").write_text(
+    sidecar = tmp_path / f"{slug}.annotations.js"
+    sidecar.write_text(
         "window.__ANNOTATIONS__ = "
-        + json.dumps([])
+        + json.dumps(annotations or [])
         + ";\nwindow.__DOC_EDITS__ = "
         + json.dumps(edits)
         + ";\n",
@@ -76,3 +85,25 @@ def select_text(page: Page, text: str) -> None:
         text,
     )
     page.locator("#selbtn").wait_for(state="visible")
+
+
+def annotation(original_text: str, quote: str) -> dict:
+    start = original_text.index(quote)
+    end = start + len(quote)
+    return {
+        "id": "a1",
+        "anchor": {
+            "exact": quote,
+            "prefix": original_text[max(0, start - 32) : start],
+            "suffix": original_text[end : end + 32],
+        },
+        "created": "2026-07-19 12:00:00",
+        "resolved": False,
+        "thread": [
+            {
+                "author": "reviewer",
+                "time": "2026-07-19 12:00:00",
+                "text": "Check this passage.",
+            }
+        ],
+    }
