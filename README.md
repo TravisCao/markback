@@ -5,7 +5,7 @@
 markback gives an AI coding agent (Claude Code, Codex, or anything that can read files and follow a SKILL.md) a human-in-the-loop review cycle for the documents it writes:
 
 1. The agent generates a **self-contained annotatable HTML document** from the bundled template.
-2. You open it locally (`file://`, no server), **select text to annotate**, reply in comment threads, or edit the body directly. Click ⬇ to save your annotations as a sidecar file.
+2. You open it locally (`file://`, no server), **select text to annotate**, and write in a sidebar composer that leaves the selected passage visible and temporarily underlined. You can also reply in comment threads or edit the body directly. Click ⬇ to save your annotations as a sidecar file.
 3. You tell the agent *"I annotated it"*. It reads the sidecar, replies in your threads, revises the document, and hands it back with track-changes-style revision highlighting.
 4. Repeat until the document is right.
 

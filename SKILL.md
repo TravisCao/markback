@@ -5,7 +5,7 @@ description: Generate local annotatable HTML review documents and process the hu
 
 # markback — annotatable HTML review loop
 
-The generated document is a **medium for review conversation, not the artifact itself** — keep it simple, add no mechanisms. The human selects text in the browser to annotate (or edits the body directly); the agent replies in threads and revises the body from the terminal. Asynchronous, purely local, works on file:// in Chrome/Safari.
+The generated document is a **medium for review conversation, not the artifact itself** — keep it simple, add no mechanisms. The human selects text in the browser to annotate (or edits the body directly); the composer opens beside the selection in the review sidebar while a temporary underline preserves the selected passage. The agent replies in threads and revises the body from the terminal. Asynchronous, purely local, works on file:// in Chrome/Safari.
 
 Two branches: **generate** a document, or **process** a round of annotations on one.
 

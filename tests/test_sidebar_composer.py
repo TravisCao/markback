@@ -1,0 +1,60 @@
+from playwright.sync_api import Page
+
+from browser_helpers import select_text, write_review_page
+
+
+SELECTED = "selected passage"
+
+
+def open_composer(page: Page) -> None:
+    select_text(page, SELECTED)
+    page.locator("#selbtn").click()
+
+
+def test_composer_uses_sidebar_and_keeps_selection_visible(page: Page, tmp_path) -> None:
+    doc = write_review_page(tmp_path)
+    page.goto(doc.as_uri())
+
+    open_composer(page)
+
+    assert page.locator("#sidebar > #composer").is_visible()
+    assert page.locator("mark.pending-selection").inner_text() == SELECTED
+    assert page.evaluate(
+        """() => {
+          const composer = document.getElementById("composer").getBoundingClientRect();
+          const pending = document.querySelector("mark.pending-selection").getBoundingClientRect();
+          return composer.left >= pending.right;
+        }"""
+    )
+
+
+def test_cancel_and_save_remove_pending_selection(page: Page, tmp_path) -> None:
+    doc = write_review_page(tmp_path)
+    page.goto(doc.as_uri())
+
+    open_composer(page)
+    page.locator("#composerCancel").click()
+    assert page.locator("mark.pending-selection").count() == 0
+
+    open_composer(page)
+    page.locator("#composerText").fill("Please revise this.")
+    page.locator("#composerSave").click()
+    assert page.locator("mark.pending-selection").count() == 0
+    assert page.locator("mark.ann").inner_text() == SELECTED
+
+
+def test_composer_stacks_below_body_in_narrow_window(page: Page, tmp_path) -> None:
+    page.set_viewport_size({"width": 800, "height": 800})
+    doc = write_review_page(tmp_path)
+    page.goto(doc.as_uri())
+
+    open_composer(page)
+
+    assert page.evaluate(
+        """() => {
+          const article = document.getElementById("doc").getBoundingClientRect();
+          const composer = document.getElementById("composer").getBoundingClientRect();
+          return getComputedStyle(document.getElementById("composer")).position === "static"
+            && composer.top >= article.bottom;
+        }"""
+    )

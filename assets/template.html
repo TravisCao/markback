@@ -39,6 +39,7 @@
   mark.ann { background: var(--hl); border-bottom: 2px solid var(--hl-active); cursor: pointer; padding: 1px 0; }
   mark.ann.active { background: var(--hl-active); }
   mark.ann.resolved { background: #e7f0e7; border-bottom-color: #9fc79f; }
+  mark.pending-selection { background: transparent; border-bottom: 2px dashed var(--accent); padding: 1px 0; }
 
   .msg { margin: 6px 0; font-size: 0.88rem; line-height: 1.55; }
   .msg .who { font-weight: 600; font-size: 0.78rem; margin-right: 6px; }
@@ -80,8 +81,7 @@
 
   #selbtn { position: absolute; z-index: 40; display: none; background: var(--ink); color: #fff;
             border: 0; border-radius: 16px; padding: 4px 14px; font-size: 0.85rem; cursor: pointer; }
-  #composer { position: absolute; z-index: 40; display: none; width: 320px; background: #fff;
-              border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 30px rgba(0,0,0,.15); padding: 12px; }
+  #composer { z-index: 40; display: none; cursor: default; }
   textarea { width: 100%; min-height: 64px; border: 1px solid var(--line); border-radius: 8px;
              padding: 8px; font: inherit; font-size: 0.88rem; resize: vertical; }
   .btnrow { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
@@ -122,21 +122,22 @@
   <article id="doc">
 {{BODY}}
   </article>
-  <aside id="sidebar"></aside>
+  <aside id="sidebar">
+    <div id="composer" class="card composer-card">
+      <div class="quoteline" id="composerQuote"></div>
+      <textarea id="composerText" placeholder="写标注…"></textarea>
+      <div class="btnrow">
+        <span class="kbdhint">⌘⏎ 保存</span>
+        <button class="ghost" id="composerCancel">取消</button>
+        <button class="primary" id="composerSave">保存</button>
+      </div>
+    </div>
+  </aside>
 </div>
 
 <div id="orphans"></div>
 
 <button id="selbtn">＋ 标注</button>
-<div id="composer">
-  <div class="quoteline" id="composerQuote"></div>
-  <textarea id="composerText" placeholder="写标注…"></textarea>
-  <div class="btnrow">
-    <span class="kbdhint">⌘⏎ 保存</span>
-    <button class="ghost" id="composerCancel">取消</button>
-    <button class="primary" id="composerSave">保存</button>
-  </div>
-</div>
 <div id="toast"></div>
 
 <script src="./katex/katex.min.js"></script>
@@ -222,6 +223,21 @@ function wrapCharRange(root, start, end, id, resolved) {
   }
 }
 
+function wrapPendingRange(root, start, end) {
+  let pos = 0;
+  for (const t of textNodesOf(root)) {
+    const len = t.data.length, nStart = pos, nEnd = pos + len;
+    pos = nEnd;
+    if (nEnd <= start || nStart >= end) continue;
+    const from = Math.max(start, nStart) - nStart, to = Math.min(end, nEnd) - nStart;
+    const range = document.createRange();
+    range.setStart(t, from); range.setEnd(t, to);
+    const mark = document.createElement("mark");
+    mark.className = "pending-selection";
+    range.surroundContents(mark);
+  }
+}
+
 /* ================= render pipeline ================= */
 function render() {
   if (showChanges && baselineHTML) {                    // revision view: diff, no annotation marks
@@ -240,6 +256,8 @@ function render() {
   }
   placed.sort((x, y) => y.start - x.start);             // wrap back-to-front so offsets stay valid
   for (const p of placed) wrapCharRange(docEl, p.start, p.end, p.ann.id, p.ann.resolved);
+  if (pendingSelection && composerOpen())
+    wrapPendingRange(docEl, pendingSelection.start, pendingSelection.end);
 
   renderOrphans(orphans);
   placed.sort((x, y) => x.start - y.start);
@@ -264,7 +282,7 @@ function isNew(a) { const t = a.thread, last = t[t.length - 1]; return !!last &&
 
 function renderSidebar(list) {
   const sb = document.getElementById("sidebar");
-  sb.innerHTML = "";
+  sb.querySelectorAll(":scope > .card[data-id]").forEach(card => card.remove());
   for (const a of list) {
     const card = document.createElement("div");
     const folded = collapsedIds.has(a.id);
@@ -288,30 +306,44 @@ function renderSidebar(list) {
    stacked (narrow-window) mode. */
 function layoutSidebar() {
   const sb = document.getElementById("sidebar");
-  const cards = [...sb.children];
-  if (getComputedStyle(sb).position !== "relative") { sb.style.height = ""; return; }
-  if (!cards.length) { sb.style.height = ""; return; }
+  const cards = [...sb.querySelectorAll(":scope > .card[data-id]")];
+  const composerVisible = composerOpen();
+  const items = composerVisible ? [...cards, composer] : cards;
+  if (getComputedStyle(sb).position !== "relative") {
+    items.forEach(item => item.style.top = "");
+    sb.style.height = "";
+    return;
+  }
+  if (!items.length) { sb.style.height = ""; return; }
   const GAP = 12;
   const sbTop = sb.getBoundingClientRect().top + scrollY;
-  const desired = cards.map(c => {
-    const m = document.querySelector(`mark.ann[data-id="${c.dataset.id}"]`);
-    return m ? m.getBoundingClientRect().top + scrollY - sbTop : 0;
-  });
-  const tops = new Array(cards.length).fill(0);
-  let start = cards.findIndex(c => c.dataset.id === activeId);
+  const entries = items.map(item => {
+    const mark = item === composer
+      ? document.querySelector("mark.pending-selection")
+      : document.querySelector(`mark.ann[data-id="${item.dataset.id}"]`);
+    return { item, desired: mark ? mark.getBoundingClientRect().top + scrollY - sbTop : 0 };
+  }).sort((a, b) => a.desired - b.desired);
+  const desired = entries.map(entry => entry.desired);
+  const tops = new Array(entries.length).fill(0);
+  let start = composerVisible
+    ? entries.findIndex(entry => entry.item === composer)
+    : entries.findIndex(entry => entry.item.dataset.id === activeId);
   if (start < 0) start = 0;
   tops[start] = Math.max(0, desired[start]);
-  for (let i = start + 1; i < cards.length; i++)
-    tops[i] = Math.max(desired[i], tops[i - 1] + cards[i - 1].offsetHeight + GAP);
+  for (let i = start + 1; i < entries.length; i++)
+    tops[i] = Math.max(desired[i], tops[i - 1] + entries[i - 1].item.offsetHeight + GAP);
   for (let i = start - 1; i >= 0; i--)
-    tops[i] = Math.min(desired[i], tops[i + 1] - cards[i].offsetHeight - GAP);
+    tops[i] = Math.min(desired[i], tops[i + 1] - entries[i].item.offsetHeight - GAP);
   if (tops[0] < 0) {                        // jammed at the top: push the whole prefix down
     tops[0] = 0;
-    for (let i = 1; i < cards.length; i++)
-      tops[i] = Math.max(tops[i], tops[i - 1] + cards[i - 1].offsetHeight + GAP);
+    for (let i = 1; i < entries.length; i++)
+      tops[i] = Math.max(tops[i], tops[i - 1] + entries[i - 1].item.offsetHeight + GAP);
   }
   let bottom = 0;
-  cards.forEach((c, i) => { c.style.top = tops[i] + "px"; bottom = Math.max(bottom, tops[i] + c.offsetHeight); });
+  entries.forEach((entry, i) => {
+    entry.item.style.top = tops[i] + "px";
+    bottom = Math.max(bottom, tops[i] + entry.item.offsetHeight);
+  });
   sb.style.height = bottom + "px";          // keep page height covering the cards
 }
 window.addEventListener("resize", layoutSidebar);
@@ -383,10 +415,11 @@ document.addEventListener("click", e => {
 
 /* ---- new annotation: select text -> ＋标注 -> composer ---- */
 const selbtn = document.getElementById("selbtn"), composer = document.getElementById("composer");
-let pendingAnchor = null;
+let pendingAnchor = null, pendingSelection = null;
+function composerOpen() { return getComputedStyle(composer).display !== "none"; }
 
 document.addEventListener("mouseup", e => {
-  if (editMode || showChanges) return;   // annotation entry suspended while editing / reviewing changes
+  if (editMode || showChanges || composerOpen()) return;
   if (e.target.closest("#selbtn,#composer,#sidebar,#toolbar")) return;
   setTimeout(() => {
     const sel = getSelection();
@@ -403,6 +436,7 @@ document.addEventListener("mouseup", e => {
       prefix: text.slice(Math.max(0, s - 32), s),
       suffix: text.slice(t, t + 32)
     };
+    pendingSelection = { start: s, end: t };
     const r = range.getBoundingClientRect();
     selbtn.style.left = (r.left + scrollX + r.width / 2 - 30) + "px";
     selbtn.style.top = (r.top + scrollY - 36) + "px";
@@ -412,19 +446,27 @@ document.addEventListener("mouseup", e => {
 
 selbtn.onclick = () => {
   selbtn.style.display = "none";
+  render();
   document.getElementById("composerQuote").textContent = "“" + pendingAnchor.exact + "”";
   document.getElementById("composerText").value = "";
-  composer.style.left = selbtn.style.left; composer.style.top = selbtn.style.top;
   composer.style.display = "block";
+  wrapPendingRange(docEl, pendingSelection.start, pendingSelection.end);
+  layoutSidebar();
   document.getElementById("composerText").focus();
 };
-document.getElementById("composerCancel").onclick = () => composer.style.display = "none";
+function closeComposer() {
+  composer.style.display = "none";
+  pendingAnchor = null; pendingSelection = null;
+  render();
+}
+document.getElementById("composerCancel").onclick = closeComposer;
 document.getElementById("composerSave").onclick = () => {
   const txt = document.getElementById("composerText").value.trim();
   if (!txt || !pendingAnchor) return;
   anns.push({ id: "a" + Date.now(), anchor: pendingAnchor, created: now(), resolved: false,
               thread: [{ author: "reviewer", time: now(), text: txt }] });
   composer.style.display = "none";
+  pendingAnchor = null; pendingSelection = null;
   render(); scheduleAutoSave(); toast(SAVE_PORT ? "标注已加入" : "标注已加入（内存中，点⬇保存落盘）");
 };
 
@@ -441,6 +483,7 @@ function setEditMode(on) {
     docEl.contentEditable = "true";
     document.body.classList.add("editing");
     selbtn.style.display = "none"; composer.style.display = "none";
+    pendingAnchor = null; pendingSelection = null;
     updateEditButtons();
   } else {
     docEl.contentEditable = "false";
