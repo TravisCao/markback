@@ -65,6 +65,8 @@ The document body and annotation sidecar have separate responsibilities: body re
 
 markback is a medium for review conversation, not the final document editor. It deliberately uses an asynchronous, turn-based loop instead of a resident application or live agent session. Revision highlighting compares round snapshots rather than recording individual keystrokes, and git remains the durable history.
 
+Annotation anchors resolve in tiers: literal text, whitespace-normalized text, then the quote’s prefix/suffix context. A changed passage stays beside its original location with an “原文已修改” badge; it moves to the orphan zone only when both surrounding contexts disappear.
+
 See the [Design intent section in `SKILL.md`](SKILL.md#design-intent) for the implementation rationale and known limitations.
 
 ## Browser support
