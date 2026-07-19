@@ -28,7 +28,7 @@ def page(browser: Browser) -> Iterator[Page]:
     page.close()
 
 
-def write_review_page(tmp_path: Path) -> Path:
+def write_review_page(tmp_path: Path, edits: dict | None = None) -> Path:
     slug = "review"
     html = (
         TEMPLATE.read_text(encoding="utf-8")
@@ -43,7 +43,11 @@ def write_review_page(tmp_path: Path) -> Path:
     doc = tmp_path / f"{slug}.html"
     doc.write_text(html, encoding="utf-8")
     (tmp_path / f"{slug}.annotations.js").write_text(
-        "window.__ANNOTATIONS__ = " + json.dumps([]) + ";\nwindow.__DOC_EDITS__ = null;\n",
+        "window.__ANNOTATIONS__ = "
+        + json.dumps([])
+        + ";\nwindow.__DOC_EDITS__ = "
+        + json.dumps(edits)
+        + ";\n",
         encoding="utf-8",
     )
     return doc

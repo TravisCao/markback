@@ -73,7 +73,7 @@
   .card .count { font-size: 0.72rem; color: var(--muted); display: none; }
   .card.collapsed .count { display: inline; }
   /* Narrow window: sidebar drops below the article so cards never cover the text. */
-  @media (max-width: 900px) {
+  @media (max-width: 899px) {
     .wrap { flex-direction: column; align-items: stretch; }
     #sidebar { width: auto; position: static; }
     .card { position: static; margin-bottom: 14px; }
@@ -207,7 +207,7 @@ function locate(text, anchor) {
   return best;
 }
 
-function wrapCharRange(root, start, end, id, resolved) {
+function wrapTextRange(root, start, end, className, id) {
   let pos = 0;
   for (const t of textNodesOf(root)) {
     const len = t.data.length, nStart = pos, nEnd = pos + len;
@@ -217,25 +217,18 @@ function wrapCharRange(root, start, end, id, resolved) {
     const range = document.createRange();
     range.setStart(t, from); range.setEnd(t, to);
     const mark = document.createElement("mark");
-    mark.className = "ann" + (resolved ? " resolved" : "");
-    mark.dataset.id = id;
+    mark.className = className;
+    if (id) mark.dataset.id = id;
     range.surroundContents(mark);
   }
 }
 
+function wrapCharRange(root, start, end, id, resolved) {
+  wrapTextRange(root, start, end, "ann" + (resolved ? " resolved" : ""), id);
+}
+
 function wrapPendingRange(root, start, end) {
-  let pos = 0;
-  for (const t of textNodesOf(root)) {
-    const len = t.data.length, nStart = pos, nEnd = pos + len;
-    pos = nEnd;
-    if (nEnd <= start || nStart >= end) continue;
-    const from = Math.max(start, nStart) - nStart, to = Math.min(end, nEnd) - nStart;
-    const range = document.createRange();
-    range.setStart(t, from); range.setEnd(t, to);
-    const mark = document.createElement("mark");
-    mark.className = "pending-selection";
-    range.surroundContents(mark);
-  }
+  wrapTextRange(root, start, end, "pending-selection", null);
 }
 
 /* ================= render pipeline ================= */
@@ -494,7 +487,10 @@ function setEditMode(on) {
   }
 }
 editBtn.onclick = () => setEditMode(!editMode);
-revBtn.onclick = () => { showChanges = !showChanges; render(); };
+revBtn.onclick = () => {
+  if (composerOpen()) { toast("请先保存或取消当前标注"); return; }
+  showChanges = !showChanges; render();
+};
 
 function updateEditButtons() {
   editBtn.textContent = editMode ? "🔒 完成编辑（回到批注）" : "✏️ 编辑正文";

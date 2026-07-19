@@ -44,7 +44,7 @@ def test_cancel_and_save_remove_pending_selection(page: Page, tmp_path) -> None:
 
 
 def test_composer_stacks_below_body_in_narrow_window(page: Page, tmp_path) -> None:
-    page.set_viewport_size({"width": 800, "height": 800})
+    page.set_viewport_size({"width": 899, "height": 800})
     doc = write_review_page(tmp_path)
     page.goto(doc.as_uri())
 
@@ -58,3 +58,29 @@ def test_composer_stacks_below_body_in_narrow_window(page: Page, tmp_path) -> No
             && composer.top >= article.bottom;
         }"""
     )
+
+    page.set_viewport_size({"width": 900, "height": 800})
+    assert page.locator("#composer").evaluate(
+        "element => getComputedStyle(element).position === 'absolute'"
+    )
+
+
+def test_revision_view_waits_for_pending_annotation(page: Page, tmp_path) -> None:
+    current = (
+        "<h1>Review title</h1>"
+        "<p>The selected passage must remain visible while the reviewer writes.</p>"
+    )
+    doc = write_review_page(
+        tmp_path,
+        edits={"baseline": current.replace("remain", "stay"), "current": current},
+    )
+    page.goto(doc.as_uri())
+
+    open_composer(page)
+    page.locator("#composerText").fill("Draft comment")
+    page.locator("#revBtn").click()
+
+    assert page.locator("#composer").is_visible()
+    assert page.locator("#composerText").input_value() == "Draft comment"
+    assert page.locator("mark.pending-selection").inner_text() == SELECTED
+    assert page.locator("#toast").inner_text() == "请先保存或取消当前标注"
