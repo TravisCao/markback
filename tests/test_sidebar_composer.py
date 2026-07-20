@@ -76,6 +76,7 @@ def test_revision_view_waits_for_pending_annotation(page: Page, tmp_path) -> Non
     )
     page.goto(doc.as_uri())
 
+    page.locator("#revBtn").click()  # switch from the default diff to the current document
     open_composer(page)
     page.locator("#composerText").fill("Draft comment")
     page.locator("#revBtn").click()

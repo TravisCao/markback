@@ -101,6 +101,13 @@
   #toolbar button { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
                     cursor: pointer; font-size: 0.85rem; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
   #toolbar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #revisionNavigator { display: flex; align-items: center; gap: 4px; padding: 3px;
+                       border: 1px solid var(--line); border-radius: 9px; background: #fff;
+                       box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  #revisionNavigator[hidden] { display: none; }
+  #revisionNavigator button { border: 0; box-shadow: none; padding: 3px 8px; }
+  #revisionNavigator button:disabled { cursor: default; opacity: .35; }
+  #revisionCount { min-width: 48px; text-align: center; font-size: 0.78rem; color: var(--muted); }
   #saveStatus { align-self: center; font-size: 0.78rem; color: var(--muted); }
   #saveStatus.ok { color: #4a7d4a; }
   #saveStatus.down { color: var(--accent); }
@@ -111,11 +118,18 @@
   body.editing article { outline: 2px dashed var(--accent); outline-offset: 14px; background: #fff; border-radius: 4px; }
   ins.rev { background: #e6f2e6; color: #1e6b1e; text-decoration: none; border-bottom: 1px solid #8cbf8c; }
   del.rev { background: #fbeaea; color: #a63d3d; text-decoration: line-through; }
+  .revision-location { border-radius: 4px; transition: box-shadow .15s ease, background .15s ease; }
+  .revision-location.current-revision { background: #fff8dc; box-shadow: 0 0 0 3px var(--hl-active); }
 </style>
 </head>
 <body>
 
 <div id="toolbar">
+  <div id="revisionNavigator" aria-label="最新 Review Round 修订导航" hidden>
+    <button id="revisionPrevious" aria-label="上一处修订">←</button>
+    <span id="revisionCount" aria-live="polite"></span>
+    <button id="revisionNext" aria-label="下一处修订">→</button>
+  </div>
   <button id="editBtn">✏️ 编辑正文</button>
   <button id="revBtn" style="display:none">显示修订</button>
   <button id="exportBtn">⬇ 保存 (annotations.js)</button>
@@ -157,6 +171,7 @@ let anns = (window.__ANNOTATIONS__ || []).map(a => ({ ...a, thread: [...a.thread
 const docEl = document.getElementById("doc");
 let editMode = false, showChanges = false, baselineHTML = null;
 let activeId = null;
+let revisionLocations = [], revisionIndex = -1;
 const collapsedIds = new Set();   // card ids folded to a one-line summary
 
 // If a previous session exported body edits, the sidecar carries them: apply the
@@ -314,10 +329,19 @@ function wrapPendingRange(root, start, end) {
 function render() {
   if (showChanges && baselineHTML) {                    // revision view: diff, no annotation marks
     docEl.innerHTML = buildDiffHTML(baselineHTML, originalHTML);
+    revisionLocations = collectRevisionLocations();
+    if (!revisionLocations.length) {
+      showChanges = false;
+      revisionIndex = -1;
+      render();
+      return;
+    }
     renderSidebar([]); renderOrphans([]);
     updateEditButtons();
+    selectRevisionLocation(revisionIndex < 0 ? 0 : revisionIndex, true);
     return;
   }
+  revisionLocations = [];
   docEl.innerHTML = originalHTML;                       // reset marks
   const text = fullText(docEl);
   const placed = [], orphans = [];
@@ -546,7 +570,36 @@ document.getElementById("composerSave").onclick = () => {
 
 /* ---- edit mode: snapshot + diff review (per-round track changes) ---- */
 const editBtn = document.getElementById("editBtn"), revBtn = document.getElementById("revBtn");
+const revisionNavigator = document.getElementById("revisionNavigator");
+const revisionPrevious = document.getElementById("revisionPrevious");
+const revisionNext = document.getElementById("revisionNext");
+const revisionCount = document.getElementById("revisionCount");
 const plainText = html => { const d = document.createElement("div"); d.innerHTML = html; return d.textContent; };
+
+function collectRevisionLocations() {
+  const semanticSelector = "h1,h2,h3,h4,h5,h6,p,blockquote,pre,figcaption,td,th";
+  const locations = [];
+  for (const run of docEl.querySelectorAll("ins.rev, del.rev")) {
+    const block = run.closest("li") || run.closest(semanticSelector) || run.parentElement;
+    if (block && !locations.includes(block)) locations.push(block);
+  }
+  locations.forEach(location => location.classList.add("revision-location"));
+  return locations;
+}
+
+function selectRevisionLocation(index, scroll) {
+  if (!revisionLocations.length) return;
+  revisionIndex = Math.max(0, Math.min(index, revisionLocations.length - 1));
+  revisionLocations.forEach((location, position) =>
+    location.classList.toggle("current-revision", position === revisionIndex));
+  revisionCount.textContent = `${revisionIndex + 1} / ${revisionLocations.length}`;
+  revisionPrevious.disabled = revisionIndex === 0;
+  revisionNext.disabled = revisionIndex === revisionLocations.length - 1;
+  if (scroll) revisionLocations[revisionIndex].scrollIntoView({ behavior: "auto", block: "center" });
+}
+
+revisionPrevious.onclick = () => selectRevisionLocation(revisionIndex - 1, true);
+revisionNext.onclick = () => selectRevisionLocation(revisionIndex + 1, true);
 
 function setEditMode(on) {
   if (on && showChanges) { showChanges = false; }
@@ -578,14 +631,26 @@ function updateEditButtons() {
   editBtn.classList.toggle("on", editMode);
   const dirty = baselineHTML !== null && plainText(baselineHTML) !== plainText(originalHTML);
   revBtn.style.display = (!editMode && dirty) ? "" : "none";
-  revBtn.textContent = showChanges ? "隐藏修订" : "显示修订";
+  revBtn.textContent = showChanges ? "查看当前正文" : "查看最新修订";
   revBtn.classList.toggle("on", showChanges);
+  revisionNavigator.hidden = editMode || !showChanges || !dirty;
 }
 
 /* diff engine: block-align via LCS, word-align inside changed pairs, char-refine changed runs */
 function blockify(html) {
   const d = document.createElement("div"); d.innerHTML = html;
-  return [...d.children].map(el => ({ tag: el.tagName.toLowerCase(), html: el.outerHTML, text: el.textContent }));
+  return [...d.children].map(blockOf);
+}
+function blockOf(el) {
+  return { tag: el.tagName.toLowerCase(), html: el.outerHTML, text: el.textContent, element: el };
+}
+function childBlocks(block) {
+  return [...block.element.childNodes]
+    .filter(node => node.nodeType === Node.ELEMENT_NODE ||
+      (node.nodeType === Node.TEXT_NODE && node.data.trim()))
+    .map(node => node.nodeType === Node.ELEMENT_NODE ? blockOf(node) : {
+      tag: null, html: escapeHTML(node.data), text: node.data, element: null
+    });
 }
 function lcsTable(a, b, eq) {
   const m = a.length, n = b.length, L = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
@@ -641,19 +706,35 @@ function wordDiffHTML(oldText, newText) {
   flushRun();
   return out.join("");
 }
-function buildDiffHTML(baseHTML, curHTML) {
-  const A = blockify(baseHTML), B = blockify(curHTML);
-  const blockOps = align(A, B, (x, y) => x.text === y.text);
+function wholeBlockDiff(block, mode) {
+  if (block.tag === null) return `<${mode} class="rev">${escapeHTML(block.text)}</${mode}>`;
+  if ((block.tag === "ul" || block.tag === "ol" || block.tag === "li") && block.element.children.length)
+    return `<${block.tag}>${childBlocks(block).map(child => wholeBlockDiff(child, mode)).join("")}</${block.tag}>`;
+  return `<${block.tag}><${mode} class="rev">${escapeHTML(block.text)}</${mode}></${block.tag}>`;
+}
+function changedBlockDiff(oldBlock, newBlock) {
+  if (oldBlock.tag !== newBlock.tag)
+    return wholeBlockDiff(oldBlock, "del") + wholeBlockDiff(newBlock, "ins");
+  if (oldBlock.tag === null) return wordDiffHTML(oldBlock.text, newBlock.text);
+  if (oldBlock.tag === newBlock.tag && (newBlock.tag === "ul" || newBlock.tag === "ol"))
+    return `<${newBlock.tag}>${diffBlocks(childBlocks(oldBlock), childBlocks(newBlock))}</${newBlock.tag}>`;
+  if (oldBlock.tag === "li" && newBlock.tag === "li" &&
+      (oldBlock.element.children.length || newBlock.element.children.length))
+    return `<li>${diffBlocks(childBlocks(oldBlock), childBlocks(newBlock))}</li>`;
+  return `<${newBlock.tag}>${wordDiffHTML(oldBlock.text, newBlock.text)}</${newBlock.tag}>`;
+}
+function diffBlocks(oldBlocks, newBlocks) {
+  const blockOps = align(oldBlocks, newBlocks, (oldBlock, newBlock) => oldBlock.text === newBlock.text);
   const out = [];
   let pendDel = [], pendIns = [];
   const flush = () => {
-    const k = Math.min(pendDel.length, pendIns.length);
-    for (let x = 0; x < k; x++) {
-      const o = pendDel[x], n = pendIns[x];
-      out.push(`<${n.tag}>${wordDiffHTML(o.text, n.text)}</${n.tag}>`);
+    const pairedCount = Math.min(pendDel.length, pendIns.length);
+    for (let index = 0; index < pairedCount; index++) {
+      const oldBlock = pendDel[index], newBlock = pendIns[index];
+      out.push(changedBlockDiff(oldBlock, newBlock));
     }
-    for (const o of pendDel.slice(k)) out.push(`<${o.tag}><del class="rev">${escapeHTML(o.text)}</del></${o.tag}>`);
-    for (const n of pendIns.slice(k)) out.push(`<${n.tag}><ins class="rev">${escapeHTML(n.text)}</ins></${n.tag}>`);
+    for (const oldBlock of pendDel.slice(pairedCount)) out.push(wholeBlockDiff(oldBlock, "del"));
+    for (const newBlock of pendIns.slice(pairedCount)) out.push(wholeBlockDiff(newBlock, "ins"));
     pendDel = []; pendIns = [];
   };
   for (const op of blockOps) {
@@ -663,6 +744,9 @@ function buildDiffHTML(baseHTML, curHTML) {
   }
   flush();
   return out.join("\n");
+}
+function buildDiffHTML(baseHTML, curHTML) {
+  return diffBlocks(blockify(baseHTML), blockify(curHTML));
 }
 
 /* ---- sidecar body (shared by auto-save and manual download) ---- */
@@ -730,6 +814,7 @@ document.addEventListener("keydown", e => {
   }
 });
 
+if (baselineHTML !== null && plainText(baselineHTML) !== plainText(originalHTML)) showChanges = true;
 render();
 </script>
 </body>

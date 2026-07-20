@@ -43,7 +43,7 @@ All sidecar reads and writes go through the CLI — `python3 <skill-dir>/assets/
    - change request → edit `<slug>.html` body directly, then `reply` describing the change. Leave anchor data alone: a rewritten quote re-anchors from its surrounding context and shows an “原文已修改” badge; it enters the orphan zone only when neither surrounding context survives.
 
    Done when digest shows zero annotations awaiting agent reply.
-5. **Close the round**: `markback.py new-round <doc.html>` — after this, the reviewer's "show revisions" displays exactly this round's agent changes (track-changes-style delivery; history lives in git, there is no accept/reject).
+5. **Close the round**: `markback.py new-round <doc.html>` — after this, refreshing the Review Document opens the latest Review Round's inline diff and focuses its first revision location. The fixed navigator moves between changed headings, paragraphs, and list items; the reviewer can switch temporarily to the clean current document. The interface retains only the latest Review Round. Git remains the durable history; there is no in-page round archive or accept/reject mechanism.
 6. **Wrap-up report**: what changed, how many replies, how many annotations went orphan. Remind the user to refresh the browser.
 
 ## Reference
