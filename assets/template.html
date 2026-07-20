@@ -701,6 +701,8 @@ function wordDiffHTML(oldText, newText) {
 function wholeBlockDiff(block, mode) {
   if ((block.tag === "ul" || block.tag === "ol") && block.element.children.length)
     return `<${block.tag}>${[...block.element.children].map(child => wholeBlockDiff(blockOf(child), mode)).join("")}</${block.tag}>`;
+  if (block.tag === "li" && block.element.children.length)
+    return `<li><${mode} class="rev">${block.element.innerHTML}</${mode}></li>`;
   return `<${block.tag}><${mode} class="rev">${escapeHTML(block.text)}</${mode}></${block.tag}>`;
 }
 function changedBlockDiff(oldBlock, newBlock) {
@@ -709,20 +711,24 @@ function changedBlockDiff(oldBlock, newBlock) {
       [...oldBlock.element.children].map(blockOf),
       [...newBlock.element.children].map(blockOf)
     )}</${newBlock.tag}>`;
+  if (oldBlock.tag === "li" && newBlock.tag === "li" &&
+      (oldBlock.element.children.length || newBlock.element.children.length))
+    return `<li><del class="rev">${oldBlock.element.innerHTML}</del>` +
+      `<ins class="rev">${newBlock.element.innerHTML}</ins></li>`;
   return `<${newBlock.tag}>${wordDiffHTML(oldBlock.text, newBlock.text)}</${newBlock.tag}>`;
 }
-function diffBlocks(A, B) {
-  const blockOps = align(A, B, (x, y) => x.text === y.text);
+function diffBlocks(oldBlocks, newBlocks) {
+  const blockOps = align(oldBlocks, newBlocks, (oldBlock, newBlock) => oldBlock.text === newBlock.text);
   const out = [];
   let pendDel = [], pendIns = [];
   const flush = () => {
-    const k = Math.min(pendDel.length, pendIns.length);
-    for (let x = 0; x < k; x++) {
-      const o = pendDel[x], n = pendIns[x];
-      out.push(changedBlockDiff(o, n));
+    const pairedCount = Math.min(pendDel.length, pendIns.length);
+    for (let index = 0; index < pairedCount; index++) {
+      const oldBlock = pendDel[index], newBlock = pendIns[index];
+      out.push(changedBlockDiff(oldBlock, newBlock));
     }
-    for (const o of pendDel.slice(k)) out.push(wholeBlockDiff(o, "del"));
-    for (const n of pendIns.slice(k)) out.push(wholeBlockDiff(n, "ins"));
+    for (const oldBlock of pendDel.slice(pairedCount)) out.push(wholeBlockDiff(oldBlock, "del"));
+    for (const newBlock of pendIns.slice(pairedCount)) out.push(wholeBlockDiff(newBlock, "ins"));
     pendDel = []; pendIns = [];
   };
   for (const op of blockOps) {

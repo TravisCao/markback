@@ -99,6 +99,46 @@ def test_changed_list_items_are_independent_revision_locations(page: Page, tmp_p
     assert page.locator("#revisionCount").inner_text() == "1 / 2"
 
 
+def test_structured_list_item_keeps_paragraphs_and_nested_list(page: Page, tmp_path) -> None:
+    edits = {
+        "baseline": (
+            "<ul><li><p>Old summary.</p><ul><li>Old detail.</li></ul></li></ul>"
+        ),
+        "current": (
+            "<ul><li><p>New summary.</p><ul><li>New detail.</li></ul></li></ul>"
+        ),
+    }
+    doc = write_review_page(tmp_path, edits=edits)
+
+    page.goto(doc.as_uri())
+
+    location = page.locator("li.revision-location")
+    assert location.count() == 1
+    assert location.locator(":scope > ins.rev > p").count() == 1
+    assert location.locator(":scope > ins.rev > ul > li").inner_text() == "New detail."
+
+
+def test_editing_enters_clean_document_from_default_diff(page: Page, tmp_path) -> None:
+    doc = write_review_page(tmp_path, edits=revision_round())
+    page.goto(doc.as_uri())
+
+    page.locator("#editBtn").click()
+
+    assert page.locator("#doc").get_attribute("contenteditable") == "true"
+    assert not page.locator("#revisionNavigator").is_visible()
+    assert page.locator("ins.rev, del.rev").count() == 0
+    assert "old first passage" not in page.locator("#doc").inner_text()
+
+    page.locator("#doc p").last.evaluate(
+        "element => element.textContent = 'Reviewer-edited final passage.'"
+    )
+    page.locator("#editBtn").click()
+
+    assert page.locator("#doc").get_attribute("contenteditable") == "false"
+    assert "Reviewer-edited final passage." in page.locator("#doc").inner_text()
+    assert page.locator("#revBtn").is_visible()
+
+
 def test_page_without_latest_revision_uses_normal_document_view(page: Page, tmp_path) -> None:
     doc = write_review_page(tmp_path)
 
