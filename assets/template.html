@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="doc-slug" content="{{SLUG}}">
 <meta name="save-port" content="{{PORT}}">
+<meta name="document-identity" content="{{DOCUMENT_IDENTITY}}">
 <title>{{TITLE}}</title>
 <!--
   review-doc template. Generated docs are annotatable review media, not the real
@@ -172,6 +173,9 @@
 const SLUG = document.querySelector('meta[name="doc-slug"]').content;
 /* Auto-save endpoint port; "{{PORT}}" left unreplaced or empty disables auto-save. */
 const SAVE_PORT = (m => m && /^\d+$/.test(m.content) ? m.content : null)(document.querySelector('meta[name="save-port"]'));
+const DOCUMENT_IDENTITY = (m => m && m.content && !m.content.startsWith("{{") ? m.content : null)(
+  document.querySelector('meta[name="document-identity"]')
+);
 let anns = (window.__ANNOTATIONS__ || []).map(a => ({ ...a, thread: [...a.thread] }));
 const docEl = document.getElementById("doc");
 let editMode = false, showChanges = false, baselineHTML = null;
@@ -831,7 +835,7 @@ function sidecarBody() {
 let saveTimer = null, autoSaveDown = false;
 const statusEl = document.getElementById("saveStatus");
 function scheduleAutoSave() {
-  if (!SAVE_PORT) return;
+  if (!SAVE_PORT || !DOCUMENT_IDENTITY) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(doAutoSave, 800);
 }
@@ -839,14 +843,23 @@ async function doAutoSave() {
   if (editMode) return;                       // saved when leaving edit mode instead
   try {
     const r = await fetch("http://127.0.0.1:" + SAVE_PORT + "/" + SLUG, {
-      method: "POST", headers: { "content-type": "text/javascript" }, body: sidecarBody()
+      method: "POST",
+      headers: {
+        "content-type": "text/javascript",
+        "x-markback-document-identity": DOCUMENT_IDENTITY,
+      },
+      body: sidecarBody()
     });
     if (!r.ok) throw new Error("HTTP " + r.status);
+    const confirmation = await r.json();
+    if (!confirmation.sidecar || !confirmation.directory) throw new Error("invalid save confirmation");
     autoSaveDown = false;
-    statusEl.textContent = "已自动保存 " + now().slice(11);
+    statusEl.textContent = `已自动保存 ${confirmation.sidecar} · ${now().slice(11)}`;
+    statusEl.title = confirmation.directory;
     statusEl.className = "ok";
   } catch (e) {
     statusEl.textContent = "自动保存不可用——记得点 ⬇";
+    statusEl.removeAttribute("title");
     statusEl.className = "down";
     if (!autoSaveDown) { autoSaveDown = true; toast("自动保存不可用（本地保存服务没在跑），请用 ⬇ 手动保存"); }
   }

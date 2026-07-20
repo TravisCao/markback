@@ -39,13 +39,16 @@ def write_review_page(
     body: str = DEFAULT_BODY,
     annotations: list[dict] | None = None,
     edits: dict | None = None,
+    slug: str = "review",
+    port: int | str = "",
+    document_identity: str = "",
 ) -> Path:
-    slug = "review"
     html = (
         TEMPLATE.read_text(encoding="utf-8")
         .replace("{{SLUG}}", slug)
         .replace("{{TITLE}}", "Browser test")
-        .replace("{{PORT}}", "")
+        .replace("{{PORT}}", str(port))
+        .replace("{{DOCUMENT_IDENTITY}}", document_identity)
         .replace("{{BODY}}", body)
     )
     doc = tmp_path / f"{slug}.html"
