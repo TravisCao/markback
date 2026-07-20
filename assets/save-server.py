@@ -7,7 +7,11 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
+import threading
+import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -15,7 +19,51 @@ from urllib.parse import quote, urlsplit
 
 DEFAULT_PORT_START = 8737
 DEFAULT_PORT_END = 8836
+DEFAULT_INACTIVITY_TIMEOUT = 24 * 60 * 60
 IDENTITY_HEADER = "x-markback-document-identity"
+
+
+class SaveHTTPServer(HTTPServer):
+    allow_reuse_address = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        handler: type[BaseHTTPRequestHandler],
+    ) -> None:
+        self._active_request: socket.socket | None = None
+        self._active_request_lock = threading.Lock()
+        self._retiring = False
+        super().__init__(server_address, handler)
+
+    def get_request(self) -> tuple[socket.socket, tuple[str, int]]:
+        request, client_address = super().get_request()
+        with self._active_request_lock:
+            if self._retiring:
+                request.close()
+                raise OSError(errno.EBADF, "save endpoint is retiring")
+            self._active_request = request
+        return request, client_address
+
+    def shutdown_request(
+        self, request: socket.socket | tuple[bytes, socket.socket]
+    ) -> None:
+        with self._active_request_lock:
+            if self._active_request is request:
+                self._active_request = None
+        super().shutdown_request(request)
+
+    def retire(self) -> None:
+        with self._active_request_lock:
+            self._retiring = True
+            self.server_close()
+            request = self._active_request
+            if request is not None:
+                try:
+                    request.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        self.shutdown()
 
 
 def parse_args() -> argparse.Namespace:
@@ -23,20 +71,35 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("document", type=Path, help="Review Document HTML path")
     parser.add_argument("--port-start", type=int, default=DEFAULT_PORT_START)
     parser.add_argument("--port-end", type=int, default=DEFAULT_PORT_END)
+    parser.add_argument(
+        "--inactivity-timeout",
+        type=float,
+        default=DEFAULT_INACTIVITY_TIMEOUT,
+        help="seconds without an accepted save before the endpoint exits",
+    )
     args = parser.parse_args()
     if not 1 <= args.port_start <= args.port_end <= 65535:
         parser.error("port range must satisfy 1 <= start <= end <= 65535")
     if args.document.suffix != ".html" or not args.document.is_file():
         parser.error("document must be an existing .html file")
+    if args.inactivity_timeout <= 0:
+        parser.error("inactivity timeout must be greater than zero")
     return args
 
 
 def request_handler(
-    sidecar: Path, document_identity: str
+    sidecar: Path,
+    document_identity: str,
+    accepted_save: Callable[[], None],
+    remaining_inactivity: Callable[[], float],
 ) -> type[BaseHTTPRequestHandler]:
     expected_path = "/" + quote(sidecar.stem.removesuffix(".annotations"), safe="")
 
     class SaveHandler(BaseHTTPRequestHandler):
+        def setup(self) -> None:
+            super().setup()
+            self.connection.settimeout(max(remaining_inactivity(), 0.001))
+
         def cors(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -74,12 +137,15 @@ def request_handler(
                 return
 
             body = self.rfile.read(content_length)
+            if len(body) != content_length:
+                return
             temporary = sidecar.with_name(sidecar.name + ".tmp")
             try:
                 temporary.write_bytes(body)
                 os.replace(temporary, sidecar)
             finally:
                 temporary.unlink(missing_ok=True)
+            accepted_save()
             self.respond(
                 200,
                 {
@@ -96,10 +162,10 @@ def request_handler(
 
 def bind_first_available(
     handler: type[BaseHTTPRequestHandler], port_start: int, port_end: int
-) -> HTTPServer:
+) -> SaveHTTPServer:
     for port in range(port_start, port_end + 1):
         try:
-            return HTTPServer(("127.0.0.1", port), handler)
+            return SaveHTTPServer(("127.0.0.1", port), handler)
         except OSError as error:
             if error.errno != errno.EADDRINUSE:
                 raise
@@ -129,9 +195,27 @@ def main() -> None:
     document = args.document.resolve()
     sidecar = document.with_name(document.stem + ".annotations.js")
     document_identity = secrets.token_urlsafe(32)
+    deadline_changed = threading.Condition()
+    deadline = time.monotonic() + args.inactivity_timeout
+
+    def reset_inactivity_deadline() -> None:
+        nonlocal deadline
+        with deadline_changed:
+            deadline = time.monotonic() + args.inactivity_timeout
+            deadline_changed.notify()
+
+    def remaining_inactivity_time() -> float:
+        with deadline_changed:
+            return deadline - time.monotonic()
+
     try:
         server = bind_first_available(
-            request_handler(sidecar, document_identity),
+            request_handler(
+                sidecar,
+                document_identity,
+                reset_inactivity_deadline,
+                remaining_inactivity_time,
+            ),
             args.port_start,
             args.port_end,
         )
@@ -152,11 +236,19 @@ def main() -> None:
         "sidecar": sidecar.name,
         "directory": str(sidecar.parent),
     }
+    def serve_requests() -> None:
+        server.serve_forever(poll_interval=0.01)
+
+    server_thread = threading.Thread(target=serve_requests, daemon=True)
+    server_thread.start()
     print(json.dumps(ready), flush=True)
     try:
-        server.serve_forever()
+        with deadline_changed:
+            while (remaining := deadline - time.monotonic()) > 0:
+                deadline_changed.wait(timeout=remaining)
     finally:
-        server.server_close()
+        server.retire()
+        server_thread.join()
 
 
 if __name__ == "__main__":
