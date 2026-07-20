@@ -27,7 +27,11 @@ Two branches: **generate** a document, or **process** a round of annotations on 
    uv run --no-project python <skill-dir>/assets/save-server.py <outdir>/<slug>.html
    ```
 
-   The endpoint binds atomically to the first available port in `8737–8836`, generates a Document Identity, then writes both values into the Review Document before printing one readiness JSON object. Do not select or insert a port separately. Override the range when required with `--port-start <port> --port-end <port>`. If the process reports that the range is exhausted, replace both endpoint placeholders with empty strings and keep the manual-download fallback. Done when the readiness JSON identifies the expected sidecar and absolute directory, and no `{{` remains in the Review Document.
+   The endpoint binds atomically to the first available port in `8737–8836`, generates a Document Identity, then writes both values into the Review Document before printing one readiness JSON object. Do not select or insert a port separately. Override the range when required with `--port-start <port> --port-end <port>`.
+
+   The endpoint exits and releases its port after 24 hours without an accepted save. Each accepted save starts a new 24-hour period; rejected requests do not. If the endpoint has exited, the page reports that automatic saving is unavailable and retains the manual-download fallback. At the next AI interaction, restart the endpoint with the same command to restore automatic saving. `--inactivity-timeout <seconds>` shortens the period for automated tests.
+
+   If the process reports that the range is exhausted, replace both endpoint placeholders with empty strings and keep the manual-download fallback. Done when the readiness JSON identifies the expected sidecar and absolute directory, and no `{{` remains in the Review Document.
 5. If the document contains math, put KaTeX next to it: `cp -r <skill-dir>/assets/katex <outdir>/katex` (skip if present; omit if no math — the page degrades gracefully).
 6. Tell the user the path to open, and how to review: select text to annotate, ✏️ toggles direct body editing, and successful automatic saves show the confirmed sidecar filename and time (hover reveals the absolute directory). On the ⬇ fallback hint, click ⬇ to download. Then come back to the terminal and say “I annotated it”.
 
@@ -52,7 +56,7 @@ All sidecar reads and writes go through the command-line interface — `uv run -
 - Body (`<slug>.html`) and annotations (`<slug>.annotations.js`) have separated responsibilities: body edits happen in the html, thread writes happen via the CLI; each leaves the other file's structure alone.
 - Anchoring is TextQuoteSelector: literal exact match, whitespace-normalized exact match, then prefix/suffix context fallback. The page re-resolves anchors on every load and orphans an annotation only when neither surrounding context survives.
 - Commit both the document and the sidecar to git — the only archive of body-change history.
-- `assets/markback.py` — the sidecar command-line interface (Python standard library only; `--help` lists commands). `assets/save-server.py` — one identity-bound auto-save endpoint per Review Document on `127.0.0.1`. It accepts only the configured Document Identity and slug, returns the confirmed sidecar filename and absolute directory, and leaves the page’s manual ⬇ fallback intact when unavailable. Cross-Origin Resource Sharing (CORS) permits the `file://` page’s null origin to send the request. `assets/katex/` — vendored KaTeX 0.17.0 assets; to upgrade, replace the complete set from the npm package.
+- `assets/markback.py` — the sidecar command-line interface (Python standard library only; `--help` lists commands). `assets/save-server.py` — one identity-bound auto-save endpoint per Review Document on `127.0.0.1`. It accepts only the configured Document Identity and slug, returns the confirmed sidecar filename and absolute directory, exits after 24 hours without an accepted save, and leaves the page’s manual ⬇ fallback intact when unavailable. Cross-Origin Resource Sharing (CORS) permits the `file://` page’s null origin to send the request. `assets/katex/` — vendored KaTeX 0.17.0 assets; to upgrade, replace the complete set from the npm package.
 
 ## Design intent
 

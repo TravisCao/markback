@@ -4,6 +4,7 @@ import select
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.client import HTTPConnection
@@ -276,3 +277,186 @@ def test_exhausted_port_range_fails_and_manual_fallback_remains_available(
         )
     finally:
         page.close()
+
+
+def test_inactive_endpoint_exits_releases_port_and_preserves_review_files(
+    tmp_path: Path,
+) -> None:
+    document = write_review_page(tmp_path, slug="inactive")
+    sidecar = tmp_path / "inactive.annotations.js"
+    port = available_port()
+    process = start_save_endpoint(
+        document,
+        "--port-start",
+        str(port),
+        "--port-end",
+        str(port),
+        "--inactivity-timeout",
+        "0.1",
+    )
+    try:
+        read_readiness(process)
+        configured_document = document.read_bytes()
+        original_sidecar = sidecar.read_bytes()
+
+        assert process.wait(timeout=2) == 0
+        assert document.read_bytes() == configured_document
+        assert sidecar.read_bytes() == original_sidecar
+        replacement_document = write_review_page(tmp_path, slug="replacement")
+        with running_save_endpoint(
+            replacement_document,
+            "--port-start",
+            str(port),
+            "--port-end",
+            str(port),
+        ) as replacement:
+            assert replacement["port"] == port
+    finally:
+        stop_endpoint(process)
+
+
+def test_accepted_save_resets_inactivity_deadline(tmp_path: Path) -> None:
+    document = write_review_page(tmp_path, slug="active")
+    port = available_port()
+    process = start_save_endpoint(
+        document,
+        "--port-start",
+        str(port),
+        "--port-end",
+        str(port),
+        "--inactivity-timeout",
+        "0.6",
+    )
+    try:
+        endpoint = read_readiness(process)
+        time.sleep(0.4)
+
+        status, _ = post_sidecar(
+            port,
+            "active",
+            b"window.__ANNOTATIONS__ = [];",
+            endpoint["documentIdentity"],
+        )
+        assert status == 200
+
+        time.sleep(0.35)
+        assert process.poll() is None
+        assert process.wait(timeout=0.5) == 0
+    finally:
+        stop_endpoint(process)
+
+
+def test_rejected_save_does_not_reset_inactivity_deadline(tmp_path: Path) -> None:
+    document = write_review_page(tmp_path, slug="rejected")
+    port = available_port()
+    process = start_save_endpoint(
+        document,
+        "--port-start",
+        str(port),
+        "--port-end",
+        str(port),
+        "--inactivity-timeout",
+        "0.6",
+    )
+    try:
+        read_readiness(process)
+        time.sleep(0.4)
+
+        status, _ = post_sidecar(
+            port,
+            "rejected",
+            b"window.__ANNOTATIONS__ = [];",
+            "wrong-identity",
+        )
+        assert status == 403
+        assert process.wait(timeout=0.35) == 0
+    finally:
+        stop_endpoint(process)
+
+
+def test_page_retains_manual_fallback_after_endpoint_exits(
+    browser: Browser, tmp_path: Path
+) -> None:
+    document = write_review_page(tmp_path, slug="expired")
+    sidecar = tmp_path / "expired.annotations.js"
+    original_sidecar = sidecar.read_bytes()
+    process = start_save_endpoint(
+        document,
+        "--inactivity-timeout",
+        "0.1",
+    )
+    try:
+        read_readiness(process)
+        assert process.wait(timeout=2) == 0
+    finally:
+        stop_endpoint(process)
+
+    page = browser.new_page()
+    try:
+        page.goto(document.as_uri())
+        select_text(page, "selected passage")
+        page.locator("#selbtn").click()
+        page.locator("#composerText").fill("Save after expiry.")
+        page.locator("#composerSave").click()
+
+        status = page.locator("#saveStatus")
+        status.wait_for(state="visible")
+        assert status.inner_text() == "自动保存不可用——记得点 ⬇"
+        assert page.locator("#exportBtn").is_visible()
+        with page.expect_download() as download_info:
+            page.locator("#exportBtn").click()
+        assert download_info.value.suggested_filename == "expired.annotations.js"
+    finally:
+        page.close()
+
+    assert sidecar.read_bytes() == original_sidecar
+
+
+def test_slow_save_request_cannot_prevent_endpoint_exit(tmp_path: Path) -> None:
+    document = write_review_page(tmp_path, slug="stalled")
+    sidecar = tmp_path / "stalled.annotations.js"
+    original_sidecar = sidecar.read_bytes()
+    port = available_port()
+    process = start_save_endpoint(
+        document,
+        "--port-start",
+        str(port),
+        "--port-end",
+        str(port),
+        "--inactivity-timeout",
+        "0.1",
+    )
+    try:
+        endpoint = read_readiness(process)
+        with socket.create_connection(("127.0.0.1", port), timeout=1) as client:
+            client.sendall(
+                (
+                    "POST /stalled HTTP/1.1\r\n"
+                    "Host: 127.0.0.1\r\n"
+                    f"x-markback-document-identity: {endpoint['documentIdentity']}\r\n"
+                    "Content-Length: 100000\r\n"
+                    "\r\n"
+                ).encode()
+            )
+
+            must_exit_by = time.monotonic() + 0.5
+            while process.poll() is None and time.monotonic() < must_exit_by:
+                client.sendall(b"x")
+                time.sleep(0.02)
+
+            assert process.poll() == 0
+            assert process.stderr is not None
+            assert process.stderr.read() == ""
+            assert sidecar.read_bytes() == original_sidecar
+
+        replacement_document = write_review_page(tmp_path, slug="replacement")
+        with running_save_endpoint(
+            replacement_document,
+            "--port-start",
+            str(port),
+            "--port-end",
+            str(port),
+        ) as replacement:
+            assert replacement["port"] == port
+    finally:
+        stop_endpoint(process)
