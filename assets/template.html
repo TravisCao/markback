@@ -577,10 +577,10 @@ const revisionCount = document.getElementById("revisionCount");
 const plainText = html => { const d = document.createElement("div"); d.innerHTML = html; return d.textContent; };
 
 function collectRevisionLocations() {
-  const semanticSelector = "h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,figcaption,td,th";
+  const semanticSelector = "h1,h2,h3,h4,h5,h6,p,blockquote,pre,figcaption,td,th";
   const locations = [];
   for (const run of docEl.querySelectorAll("ins.rev, del.rev")) {
-    const block = run.closest(semanticSelector) || run.parentElement;
+    const block = run.closest("li") || run.closest(semanticSelector) || run.parentElement;
     if (block && !locations.includes(block)) locations.push(block);
   }
   locations.forEach(location => location.classList.add("revision-location"));
@@ -644,6 +644,14 @@ function blockify(html) {
 function blockOf(el) {
   return { tag: el.tagName.toLowerCase(), html: el.outerHTML, text: el.textContent, element: el };
 }
+function childBlocks(block) {
+  return [...block.element.childNodes]
+    .filter(node => node.nodeType === Node.ELEMENT_NODE ||
+      (node.nodeType === Node.TEXT_NODE && node.data.trim()))
+    .map(node => node.nodeType === Node.ELEMENT_NODE ? blockOf(node) : {
+      tag: null, html: escapeHTML(node.data), text: node.data, element: null
+    });
+}
 function lcsTable(a, b, eq) {
   const m = a.length, n = b.length, L = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
   for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--)
@@ -699,22 +707,20 @@ function wordDiffHTML(oldText, newText) {
   return out.join("");
 }
 function wholeBlockDiff(block, mode) {
-  if ((block.tag === "ul" || block.tag === "ol") && block.element.children.length)
-    return `<${block.tag}>${[...block.element.children].map(child => wholeBlockDiff(blockOf(child), mode)).join("")}</${block.tag}>`;
-  if (block.tag === "li" && block.element.children.length)
-    return `<li><${mode} class="rev">${block.element.innerHTML}</${mode}></li>`;
+  if (block.tag === null) return `<${mode} class="rev">${escapeHTML(block.text)}</${mode}>`;
+  if ((block.tag === "ul" || block.tag === "ol" || block.tag === "li") && block.element.children.length)
+    return `<${block.tag}>${childBlocks(block).map(child => wholeBlockDiff(child, mode)).join("")}</${block.tag}>`;
   return `<${block.tag}><${mode} class="rev">${escapeHTML(block.text)}</${mode}></${block.tag}>`;
 }
 function changedBlockDiff(oldBlock, newBlock) {
+  if (oldBlock.tag !== newBlock.tag)
+    return wholeBlockDiff(oldBlock, "del") + wholeBlockDiff(newBlock, "ins");
+  if (oldBlock.tag === null) return wordDiffHTML(oldBlock.text, newBlock.text);
   if (oldBlock.tag === newBlock.tag && (newBlock.tag === "ul" || newBlock.tag === "ol"))
-    return `<${newBlock.tag}>${diffBlocks(
-      [...oldBlock.element.children].map(blockOf),
-      [...newBlock.element.children].map(blockOf)
-    )}</${newBlock.tag}>`;
+    return `<${newBlock.tag}>${diffBlocks(childBlocks(oldBlock), childBlocks(newBlock))}</${newBlock.tag}>`;
   if (oldBlock.tag === "li" && newBlock.tag === "li" &&
       (oldBlock.element.children.length || newBlock.element.children.length))
-    return `<li><del class="rev">${oldBlock.element.innerHTML}</del>` +
-      `<ins class="rev">${newBlock.element.innerHTML}</ins></li>`;
+    return `<li>${diffBlocks(childBlocks(oldBlock), childBlocks(newBlock))}</li>`;
   return `<${newBlock.tag}>${wordDiffHTML(oldBlock.text, newBlock.text)}</${newBlock.tag}>`;
 }
 function diffBlocks(oldBlocks, newBlocks) {

@@ -102,20 +102,28 @@ def test_changed_list_items_are_independent_revision_locations(page: Page, tmp_p
 def test_structured_list_item_keeps_paragraphs_and_nested_list(page: Page, tmp_path) -> None:
     edits = {
         "baseline": (
-            "<ul><li><p>Old summary.</p><ul><li>Old detail.</li></ul></li></ul>"
+            "<ul><li><p>Old summary.</p><ul>"
+            "<li>Stable detail.</li><li>Old changed detail.</li>"
+            "</ul></li></ul>"
         ),
         "current": (
-            "<ul><li><p>New summary.</p><ul><li>New detail.</li></ul></li></ul>"
+            "<ul><li><p>New summary.</p><ul>"
+            "<li>Stable detail.</li><li>New changed detail.</li>"
+            "</ul></li></ul>"
         ),
     }
     doc = write_review_page(tmp_path, edits=edits)
 
     page.goto(doc.as_uri())
 
-    location = page.locator("li.revision-location")
-    assert location.count() == 1
-    assert location.locator(":scope > ins.rev > p").count() == 1
-    assert location.locator(":scope > ins.rev > ul > li").inner_text() == "New detail."
+    locations = page.locator("li.revision-location")
+    assert locations.count() == 2
+    assert page.locator("#revisionCount").inner_text() == "1 / 2"
+    assert locations.first.locator(":scope > p > ins.rev").count() == 1
+    stable_item = page.locator("li:not(.revision-location)", has_text="Stable detail.")
+    assert stable_item.count() == 1
+    assert stable_item.locator("ins.rev, del.rev").count() == 0
+    assert locations.nth(1).locator("ins.rev").inner_text() == "New"
 
 
 def test_editing_enters_clean_document_from_default_diff(page: Page, tmp_path) -> None:
