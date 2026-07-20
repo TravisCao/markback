@@ -56,9 +56,11 @@
   .modifiedbadge { font-size: 0.7rem; padding: 1px 7px; border-radius: 9px; background: #fff3cf; color: #8a5a16; }
   /* Reviewer-side freshness (0009): cards with an agent reply from the latest
      round get a purple stripe + badge, so a refresh shows what Claude just added. */
-  .card.new { border-left: 3px solid var(--agent); }
+  .thread-card.new { border-left: 3px solid var(--agent); }
   .newbadge { font-size: 0.7rem; padding: 1px 8px; border-radius: 9px; background: #ece7ff;
               color: var(--agent); font-weight: 600; white-space: nowrap; }
+  .detachedbadge { font-size: 0.7rem; padding: 1px 8px; border-radius: 9px; background: #faf0dc;
+                   color: #8a5a16; font-weight: 600; white-space: nowrap; }
 
   /* Sidebar: cards absolutely positioned to align with their anchor highlight
      (Word/Google-Docs review style); collision resolved by pushing down. */
@@ -69,13 +71,13 @@
   .card.active { border-color: var(--hl-active); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
   .card.hovered { border-color: var(--hl-active); }
   mark.ann.hovered { background: var(--hl-active); }
-  .card .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 6px; }
-  .card .fold { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 0.8rem;
+  .thread-card .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 6px; }
+  .thread-card .fold { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 0.8rem;
                 padding: 0 2px; margin-left: auto; }
-  .card.collapsed .msg, .card.collapsed textarea, .card.collapsed .btnrow { display: none; }
-  .card.collapsed .quoteline { -webkit-line-clamp: 1; margin-bottom: 0; }
-  .card .count { font-size: 0.72rem; color: var(--muted); display: none; }
-  .card.collapsed .count { display: inline; }
+  .thread-card.collapsed .msg, .thread-card.collapsed textarea, .thread-card.collapsed .btnrow { display: none; }
+  .thread-card.collapsed .quoteline { -webkit-line-clamp: 1; margin-bottom: 0; }
+  .thread-card .count { font-size: 0.72rem; color: var(--muted); display: none; }
+  .thread-card.collapsed .count { display: inline; }
   /* Narrow window: sidebar drops below the article so cards never cover the text. */
   @media (max-width: 899px) {
     .wrap { flex-direction: column; align-items: stretch; }
@@ -96,6 +98,7 @@
   #orphans { max-width: 46rem; margin: 48px auto 0; border-top: 2px dashed var(--line); padding-top: 20px; }
   #orphans h3 { font-size: 0.95rem; color: var(--muted); }
   .orphan { background: #faf7ef; border: 1px solid #eee3c8; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+  .orphan.current-update { border-color: var(--agent); box-shadow: 0 0 0 3px #dcd2ff; }
 
   #toolbar { position: fixed; top: 16px; right: 16px; z-index: 50; display: flex; gap: 8px; }
   #toolbar button { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
@@ -120,18 +123,20 @@
   del.rev { background: #fbeaea; color: #a63d3d; text-decoration: line-through; }
   .revision-location { border-radius: 4px; transition: box-shadow .15s ease, background .15s ease; }
   .revision-location.current-revision { background: #fff8dc; box-shadow: 0 0 0 3px var(--hl-active); }
+  mark.ann.current-update { background: var(--hl-active); box-shadow: 0 0 0 3px var(--hl-active); }
+  .card.current-update { border-color: var(--agent); box-shadow: 0 0 0 3px #dcd2ff; }
 </style>
 </head>
 <body>
 
 <div id="toolbar">
-  <div id="revisionNavigator" aria-label="最新 Review Round 修订导航" hidden>
-    <button id="revisionPrevious" aria-label="上一处修订">←</button>
+  <div id="revisionNavigator" aria-label="最新 Review Round 更新导航" hidden>
+    <button id="revisionPrevious" aria-label="上一项更新">←</button>
     <span id="revisionCount" aria-live="polite"></span>
-    <button id="revisionNext" aria-label="下一处修订">→</button>
+    <button id="revisionNext" aria-label="下一项更新">→</button>
   </div>
   <button id="editBtn">✏️ 编辑正文</button>
-  <button id="revBtn" style="display:none">显示修订</button>
+  <button id="revBtn" style="display:none">查看最新 Review Round</button>
   <button id="exportBtn">⬇ 保存 (annotations.js)</button>
   <span id="saveStatus"></span>
 </div>
@@ -172,7 +177,7 @@ const docEl = document.getElementById("doc");
 let editMode = false, showChanges = false, baselineHTML = null;
 let activeId = null;
 let revisionLocations = [], revisionIndex = -1;
-const collapsedIds = new Set();   // card ids folded to a one-line summary
+const collapsedIds = new Set(anns.filter(annotation => !isNew(annotation)).map(annotation => annotation.id));
 
 // If a previous session exported body edits, the sidecar carries them: apply the
 // edited body (already math-rendered) instead of the static one.
@@ -199,6 +204,9 @@ function textNodesOf(root) {
   return out;
 }
 function fullText(root) { return textNodesOf(root).map(n => n.data).join(""); }
+function currentTextNodesOf(root) {
+  return textNodesOf(root).filter(node => !node.parentElement.closest("del.rev"));
+}
 
 function charOffset(root, node, offset) {
   let total = 0;
@@ -287,9 +295,9 @@ function locate(text, anchor) {
   return contextLocation(text, anchor);
 }
 
-function wrapTextRange(root, start, end, className, id) {
+function wrapTextRange(root, start, end, className, id, nodes = textNodesOf(root)) {
   let pos = 0;
-  for (const t of textNodesOf(root)) {
+  for (const t of nodes) {
     const len = t.data.length, nStart = pos, nEnd = pos + len;
     pos = nEnd;
     if (nEnd <= start || nStart >= end) continue;
@@ -303,11 +311,11 @@ function wrapTextRange(root, start, end, className, id) {
   }
 }
 
-function wrapCharRange(root, start, end, id, resolved, modified) {
+function wrapCharRange(root, start, end, id, resolved, modified, nodes = textNodesOf(root)) {
   const className = "ann" + (resolved ? " resolved" : "") + (modified ? " modified" : "");
   if (start === end) {
     let pos = 0;
-    for (const t of textNodesOf(root)) {
+    for (const t of nodes) {
       if (start > pos + t.data.length) { pos += t.data.length; continue; }
       const range = document.createRange();
       range.setStart(t, Math.max(0, start - pos)); range.collapse(true);
@@ -318,7 +326,7 @@ function wrapCharRange(root, start, end, id, resolved, modified) {
       return;
     }
   }
-  wrapTextRange(root, start, end, className, id);
+  wrapTextRange(root, start, end, className, id, nodes);
 }
 
 function wrapPendingRange(root, start, end) {
@@ -327,16 +335,31 @@ function wrapPendingRange(root, start, end) {
 
 /* ================= render pipeline ================= */
 function render() {
-  if (showChanges && baselineHTML) {                    // revision view: diff, no annotation marks
-    docEl.innerHTML = buildDiffHTML(baselineHTML, originalHTML);
-    revisionLocations = collectRevisionLocations();
+  if (showChanges && hasLatestRound()) {
+    const dirty = bodyChanged();
+    docEl.innerHTML = dirty ? buildDiffHTML(baselineHTML, originalHTML) : originalHTML;
+    const nodes = currentTextNodesOf(docEl);
+    const text = nodes.map(node => node.data).join("");
+    const placed = [], orphans = [];
+    for (const a of anns) {
+      const location = locate(text, a.anchor);
+      if (!location) orphans.push(a);
+      else placed.push({ ann: a, ...location });
+    }
+    placed.sort((x, y) => y.start - x.start);
+    for (const placement of placed)
+      wrapCharRange(docEl, placement.start, placement.end, placement.ann.id,
+        placement.ann.resolved, placement.modified, currentTextNodesOf(docEl));
+    renderOrphans(orphans);
+    placed.sort((x, y) => x.start - y.start);
+    renderSidebar(placed);
+    revisionLocations = collectRoundLocations(placed, orphans);
     if (!revisionLocations.length) {
       showChanges = false;
       revisionIndex = -1;
       render();
       return;
     }
-    renderSidebar([]); renderOrphans([]);
     updateEditButtons();
     selectRevisionLocation(revisionIndex < 0 ? 0 : revisionIndex, true);
     return;
@@ -371,10 +394,11 @@ function threadHTML(a, withReplyBox) {
   return `<div class="quoteline">“${escapeHTML(a.anchor.exact)}”</div>${msgs}${reply}`;
 }
 function escapeHTML(s) { return s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
-// Fresh to the reviewer (0009): the thread's last message is an agent reply the
-// markback CLI stamped this round. Drops the moment the reviewer replies (last
-// message becomes theirs) or the next round starts (apply-reviewer-edits clears it).
-function isNew(a) { const t = a.thread, last = t[t.length - 1]; return !!last && last.author === "agent" && last.newInRound === true; }
+// Fresh to the reviewer: any agent reply stamped by the CLI belongs to the
+// latest Review Round. apply-reviewer-edits clears every stamp together.
+function isNew(a) {
+  return a.thread.some(message => message.author === "agent" && message.newInRound === true);
+}
 
 function renderSidebar(list) {
   const sb = document.getElementById("sidebar");
@@ -384,7 +408,7 @@ function renderSidebar(list) {
     const card = document.createElement("div");
     const folded = collapsedIds.has(a.id);
     const fresh = isNew(a);
-    card.className = "card" + (a.id === activeId ? " active" : "") + (folded ? " collapsed" : "") + (fresh ? " new" : "");
+    card.className = "card thread-card" + (a.id === activeId ? " active" : "") + (folded ? " collapsed" : "") + (fresh ? " new" : "");
     card.dataset.id = a.id;
     card.innerHTML = `<div class="head"><span class="when">${a.created}</span>` +
       (fresh ? `<span class="newbadge">● Claude 新回复</span>` : "") +
@@ -450,9 +474,17 @@ window.addEventListener("load", layoutSidebar);   // images/KaTeX fonts shift an
 function renderOrphans(list) {
   const box = document.getElementById("orphans");
   box.innerHTML = list.length
-    ? `<h3>⚠ 未能重新定位的标注（原文已被修改或删除）</h3>` + list.map(a =>
-        `<div class="orphan">${threadHTML(a, false)}
-         <div class="btnrow"><button class="ghost" data-drop="${a.id}">删除这条标注</button></div></div>`).join("")
+    ? `<h3>⚠ 未能重新定位的标注（原文已被修改或删除）</h3>` + list.map(a => {
+        const fresh = isNew(a), folded = collapsedIds.has(a.id);
+        return `<div class="orphan thread-card${fresh ? " new" : ""}${folded ? " collapsed" : ""}" data-id="${a.id}">
+         <div class="head"><span class="when">${a.created}</span>
+         ${fresh ? `<span class="newbadge">● Claude 新回复</span>` : ""}
+         <span class="detachedbadge">已脱离原文</span>
+         <span class="count">${a.thread.length} 条</span>
+         <button class="fold" data-fold="${a.id}" title="${folded ? "展开" : "折叠"}">${folded ? "▸" : "▾"}</button></div>
+         ${threadHTML(a, false)}
+         <div class="btnrow"><button class="ghost" data-drop="${a.id}">删除这条标注</button></div></div>`;
+      }).join("")
     : "";
 }
 
@@ -575,6 +607,10 @@ const revisionPrevious = document.getElementById("revisionPrevious");
 const revisionNext = document.getElementById("revisionNext");
 const revisionCount = document.getElementById("revisionCount");
 const plainText = html => { const d = document.createElement("div"); d.innerHTML = html; return d.textContent; };
+function bodyChanged() {
+  return baselineHTML !== null && plainText(baselineHTML) !== plainText(originalHTML);
+}
+function hasLatestRound() { return bodyChanged() || anns.some(isNew); }
 
 function collectRevisionLocations() {
   const semanticSelector = "h1,h2,h3,h4,h5,h6,p,blockquote,pre,figcaption,td,th";
@@ -587,15 +623,48 @@ function collectRevisionLocations() {
   return locations;
 }
 
+function collectRoundLocations(placed, orphans) {
+  const locations = collectRevisionLocations().map(element => ({ type: "revision", element, node: element }));
+  for (const placement of placed) {
+    if (!isNew(placement.ann)) continue;
+    const anchors = [...document.querySelectorAll(`mark.ann[data-id="${placement.ann.id}"]`)];
+    const anchor = anchors[0];
+    const card = document.querySelector(`.card[data-id="${placement.ann.id}"]`);
+    if (anchor && card) locations.push({ type: "reply", anchors, card, node: anchor });
+  }
+  locations.sort((left, right) => {
+    if (left.node === right.node) return 0;
+    return left.node.compareDocumentPosition(right.node) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  });
+  for (const annotation of orphans) {
+    if (!isNew(annotation)) continue;
+    const card = document.querySelector(`.orphan[data-id="${annotation.id}"]`);
+    if (card) locations.push({ type: "detached-reply", card });
+  }
+  return locations;
+}
+
 function selectRevisionLocation(index, scroll) {
   if (!revisionLocations.length) return;
   revisionIndex = Math.max(0, Math.min(index, revisionLocations.length - 1));
-  revisionLocations.forEach((location, position) =>
-    location.classList.toggle("current-revision", position === revisionIndex));
+  revisionLocations.forEach((location, position) => {
+    const current = position === revisionIndex;
+    if (location.type === "revision") location.element.classList.toggle("current-revision", current);
+    if (location.type === "reply") {
+      location.anchors.forEach(anchor => anchor.classList.toggle("current-update", current));
+      location.card.classList.toggle("current-update", current);
+    }
+    if (location.type === "detached-reply") location.card.classList.toggle("current-update", current);
+  });
   revisionCount.textContent = `${revisionIndex + 1} / ${revisionLocations.length}`;
   revisionPrevious.disabled = revisionIndex === 0;
   revisionNext.disabled = revisionIndex === revisionLocations.length - 1;
-  if (scroll) revisionLocations[revisionIndex].scrollIntoView({ behavior: "auto", block: "center" });
+  if (scroll) {
+    const location = revisionLocations[revisionIndex];
+    (location.type === "revision" ? location.element
+      : location.type === "reply" ? location.anchors[0] : location.card)
+      .scrollIntoView({ behavior: "auto", block: "center" });
+  }
 }
 
 revisionPrevious.onclick = () => selectRevisionLocation(revisionIndex - 1, true);
@@ -629,11 +698,10 @@ revBtn.onclick = () => {
 function updateEditButtons() {
   editBtn.textContent = editMode ? "🔒 完成编辑（回到批注）" : "✏️ 编辑正文";
   editBtn.classList.toggle("on", editMode);
-  const dirty = baselineHTML !== null && plainText(baselineHTML) !== plainText(originalHTML);
-  revBtn.style.display = (!editMode && dirty) ? "" : "none";
-  revBtn.textContent = showChanges ? "查看当前正文" : "查看最新修订";
+  revBtn.style.display = (!editMode && hasLatestRound()) ? "" : "none";
+  revBtn.textContent = showChanges ? "查看当前正文" : "查看最新 Review Round";
   revBtn.classList.toggle("on", showChanges);
-  revisionNavigator.hidden = editMode || !showChanges || !dirty;
+  revisionNavigator.hidden = editMode || !showChanges || !revisionLocations.length;
 }
 
 /* diff engine: block-align via LCS, word-align inside changed pairs, char-refine changed runs */
@@ -814,7 +882,7 @@ document.addEventListener("keydown", e => {
   }
 });
 
-if (baselineHTML !== null && plainText(baselineHTML) !== plainText(originalHTML)) showChanges = true;
+if (hasLatestRound()) showChanges = true;
 render();
 </script>
 </body>
