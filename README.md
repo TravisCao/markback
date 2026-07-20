@@ -49,7 +49,7 @@ The agent reads every new annotation and direct edit, responds in the threads, r
 
 markback has no hosted backend, account, database, or build step. The review document opens locally with `file://`, and its annotation data lives in a JavaScript sidecar next to it.
 
-For zero-touch saving, the agent starts a small stateless write endpoint bound to `127.0.0.1`. It only writes posted sidecars into the document directory. If it stops, the review page continues to work and falls back to downloading the sidecar manually.
+For zero-touch saving, the agent starts one local endpoint per Review Document on `127.0.0.1`. The endpoint selects an available port through actual binding, configures the document only after it is ready, and accepts writes only when the page supplies the generated Document Identity. A confirmed save reports the sidecar filename and absolute directory. If the endpoint is unavailable or rejects a request, the review page continues to work and falls back to downloading the sidecar manually.
 
 The document body and annotation sidecar have separate responsibilities: body revisions stay in the HTML file, while review threads stay in `.annotations.js`. Both can be committed to git.
 
